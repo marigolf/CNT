@@ -28,19 +28,30 @@ interface:
 - Per-subject study timer start and stop
 - Daily study time, subject totals, and category ranking
 - Joined groups, browsable groups, and group member activity
+- Group chat with text and photo messages, replies, and emoji reactions
+- Remove your reactions and delete your own messages
 - Flutter desktop build targets for Linux, Windows, and macOS
 - Flutter web build mounted under the landing page at `/demo/`
 
 ## Download From GitHub Releases
 
-Prebuilt desktop assets are attached to
-[GitHub Releases](https://github.com/deveworld/ypt_client/releases):
+Prebuilt assets for this fork are attached to its
+[latest GitHub release](https://github.com/marigolf/Ypt/releases/latest):
 
-- Linux x64 `.tar.gz` plus `.sha256`
-- Windows x64 `.zip` plus `.sha256`
-- macOS x64 `.zip` plus `.sha256`
+- Windows x64: [download the ZIP](https://github.com/marigolf/Ypt/releases/latest/download/ypt-client-windows-x64.zip)
+- Linux x64: `ypt-client-linux-x64-<tag>.tar.gz` plus `.sha256`
 
-These are packaged Flutter build outputs. The current workflow does not sign or notarize installers.
+The Linux package is built on Ubuntu 22.04 for x86_64 systems with glibc 2.35 or
+newer. It is intended for Ubuntu 22.04+, Pardus 23+, and current Fedora releases.
+Extract all files and run `./run-ypt-client.sh` from the extracted folder.
+
+GTK 3 is required. Install the runtime package for your distribution:
+
+- Pardus, Debian, or Ubuntu 22.04: `sudo apt install libgtk-3-0`
+- Ubuntu 24.04: `sudo apt install libgtk-3-0t64`
+- Fedora: `sudo dnf install gtk3`
+
+The Windows and Linux desktop packages are unsigned builds.
 
 You may need libwebkit2gtk-4.1-0
 
