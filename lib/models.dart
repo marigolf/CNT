@@ -291,26 +291,44 @@ class UserData {
 class RankMember {
   final String nickname; // n
   final int userId; // ud
-  final int studyMs; // dl.sm
+  final String category; // ct
+  final int studyMs; // dl.sm, or sd
   final int studiconId; // si
+  final bool studying; // dl.is
+  final DateTime? activeStudyStartedAt; // dl.st
 
   RankMember({
     required this.nickname,
     required this.userId,
+    required this.category,
     required this.studyMs,
     required this.studiconId,
+    required this.studying,
+    required this.activeStudyStartedAt,
   });
 
+  int get currentStudyMs {
+    if (!studying || activeStudyStartedAt == null) return studyMs;
+    final elapsed = DateTime.now().difference(activeStudyStartedAt!);
+    if (elapsed.isNegative) return studyMs;
+    return studyMs + elapsed.inMilliseconds;
+  }
+
   factory RankMember.fromJson(Map<String, dynamic> j) {
-    // 공부시간: dl.sm 우선, 없으면 sd 폴백 (둘 다 study ms 후보)
+    final dl = j['dl'] is Map ? (j['dl'] as Map).cast<String, dynamic>() : null;
+    final rawStart = dl?['st']?.toString();
     int sm = 0;
-    if (j['dl'] is Map<String, dynamic>) sm = intValue(j['dl']['sm']);
+    if (dl != null) sm = intValue(dl['sm']);
     if (sm <= 0) sm = intValue(j['sd']);
     return RankMember(
       nickname: stringValue(j['n']),
       userId: intValue(j['ud']),
+      category: stringValue(j['ct']),
       studyMs: sm,
       studiconId: intValue(j['si']),
+      studying: boolValue(dl?['is']),
+      activeStudyStartedAt:
+          rawStart == null ? null : DateTime.tryParse(rawStart)?.toLocal(),
     );
   }
 }
@@ -348,8 +366,9 @@ class GroupMember {
   final int userId; // ud
   final String nickname; // n
   final String category; // ct
-  final int studyMs; // dl.sm — 오늘 공부시간
-  final bool studying; // im
+  final int studyMs; // dl.sm — saved study time for today
+  final bool studying; // dl.is — timer currently running
+  final DateTime? activeStudyStartedAt; // dl.st
 
   GroupMember({
     required this.userId,
@@ -357,18 +376,183 @@ class GroupMember {
     required this.category,
     required this.studyMs,
     required this.studying,
+    required this.activeStudyStartedAt,
   });
 
+  int get currentStudyMs {
+    if (!studying || activeStudyStartedAt == null) return studyMs;
+    final elapsed = DateTime.now().difference(activeStudyStartedAt!);
+    if (elapsed.isNegative) return studyMs;
+    return studyMs + elapsed.inMilliseconds;
+  }
+
   factory GroupMember.fromJson(Map<String, dynamic> j) {
-    int sm = 0;
-    if (j['dl'] is Map<String, dynamic>) sm = intValue(j['dl']['sm']);
+    final dl = j['dl'] is Map ? (j['dl'] as Map).cast<String, dynamic>() : null;
+    final rawStart = dl?['st']?.toString();
     return GroupMember(
       userId: intValue(j['ud']),
       nickname: stringValue(j['n']),
       category: stringValue(j['ct']),
-      studyMs: sm,
-      studying: boolValue(j['im']),
+      studyMs: intValue(dl?['sm']),
+      studying: boolValue(dl?['is'] ?? j['im']),
+      activeStudyStartedAt:
+          rawStart == null ? null : DateTime.tryParse(rawStart)?.toLocal(),
     );
+  }
+}
+
+/// Group chat message. The official response uses compact and versioned keys,
+/// so accept the common aliases seen in the app payloads.
+class GroupMessage {
+  final String id;
+  final String sender;
+  final int senderUserId;
+  final String category;
+  final String text;
+  final String time;
+  final String image;
+  final String thumbnail;
+  final bool deleted;
+  final Map<String, List<int>> reactions;
+  final Map<String, dynamic>? parentPayload;
+  final GroupMessage? replyTo;
+
+  const GroupMessage({
+    required this.id,
+    required this.sender,
+    this.senderUserId = 0,
+    this.category = '',
+    required this.text,
+    required this.time,
+    this.image = '',
+    this.thumbnail = '',
+    this.deleted = false,
+    this.reactions = const {},
+    this.parentPayload,
+    this.replyTo,
+  });
+
+  Map<String, dynamic> toReplyParent() => parentPayload ?? const {};
+
+  DateTime? get sentAt {
+    final parsed = DateTime.tryParse(time);
+    if (parsed != null) return parsed;
+    final idTimestamp = int.tryParse(id.split('_').last);
+    if (idTimestamp == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(
+      idTimestamp > 1000000000000 ? idTimestamp : idTimestamp * 1000,
+      isUtc: true,
+    );
+  }
+
+  factory GroupMessage.fromJson(Map<String, dynamic> json) {
+    String firstText(List<String> keys, [String fallback = '']) {
+      for (final key in keys) {
+        final value = json[key];
+        if (value != null && value.toString().isNotEmpty) {
+          return value.toString();
+        }
+      }
+      return fallback;
+    }
+
+    Map<String, List<int>> parseReactions(dynamic raw) {
+      if (raw is! Map) return const {};
+      final parsed = <String, List<int>>{};
+      for (final entry in raw.entries) {
+        final emoji = entry.key.toString();
+        final rawUsers = entry.value;
+        final users = rawUsers is List
+            ? rawUsers.map(intValue).where((id) => id > 0).toList()
+            : <int>[];
+        if (emoji.isNotEmpty && users.isNotEmpty) parsed[emoji] = users;
+      }
+      return parsed;
+    }
+
+    final rawParent = json['p'] ?? json['parent'];
+    final parentPayload =
+        rawParent is Map ? rawParent.cast<String, dynamic>() : null;
+    final rawReactions = json['r'] ?? json['reactions'];
+    final rawTimestamp = json['ts'] ?? json['created_at'] ?? json['createdAt'];
+    final rawCreatedAt = json['createdAt'];
+    String? createdAt;
+    if (rawCreatedAt != null) {
+      createdAt = rawCreatedAt.toString();
+    } else if (rawTimestamp is num) {
+      createdAt = DateTime.fromMillisecondsSinceEpoch(
+        (rawTimestamp * 1000).round(),
+        isUtc: true,
+      ).toLocal().toIso8601String();
+    }
+
+    Map<String, String> replyReactions() {
+      final inverted = <String, String>{};
+      for (final entry in parseReactions(rawReactions).entries) {
+        for (final userId in entry.value) {
+          inverted['$userId'] = entry.key;
+        }
+      }
+      return inverted;
+    }
+
+    final id = firstText(
+      ['did', 'id', 'message_id', 'messageId', 'mid', 'documentID'],
+    );
+    final sender = firstText(
+      ['nn', 'n', 'nickname', 'name', 'user_name'],
+      'Member',
+    );
+    final senderUserId = intValue(
+      json['uid'] ?? json['userID'] ?? json['user_id'] ?? json['ud'],
+    );
+    final category = firstText(['cat', 'ct', 'category']);
+    final text = firstText(['msg', 'm', 'message', 'text', 'content']);
+    final messageTime = _messageTime(json);
+    final reactions = parseReactions(rawReactions);
+    final replyPayload = {
+      'nickname': sender,
+      'userID': senderUserId,
+      'message': text,
+      'category': category,
+      'createdAt': createdAt,
+      'isDelete': boolValue(json['idel'] ?? json['isDelete']),
+      'documentID': id,
+      'reactions': replyReactions(),
+    };
+    final parent = parentPayload == null || parentPayload.isEmpty
+        ? null
+        : GroupMessage.fromJson(parentPayload);
+
+    return GroupMessage(
+      id: id,
+      sender: sender,
+      senderUserId: senderUserId,
+      category: category,
+      text: text,
+      time: messageTime,
+      image: firstText(['img', 'image', 'image_url', 'imageUrl']),
+      thumbnail: firstText(['th', 'thumbnail', 'thumb', 'thumbnail_url']),
+      deleted: boolValue(json['idel'] ?? json['isDelete']),
+      reactions: reactions,
+      parentPayload: replyPayload,
+      replyTo: parent,
+    );
+  }
+
+  static String _messageTime(Map<String, dynamic> json) {
+    final raw = json['ts'] ??
+        json['created_at'] ??
+        json['createdAt'] ??
+        json['date'] ??
+        json['time'];
+    if (raw is num) {
+      return DateTime.fromMillisecondsSinceEpoch(
+        (raw * 1000).round(),
+        isUtc: true,
+      ).toLocal().toString();
+    }
+    return raw?.toString() ?? '';
   }
 }
 

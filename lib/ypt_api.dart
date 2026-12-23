@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'models.dart';
 import 'social_auth.dart';
@@ -7,6 +8,7 @@ import 'social_auth.dart';
 /// base=https://pi.tgclab.com, 인증=Authorization: JWT <token>.
 class YptApi {
   static const String base = 'https://pi.tgclab.com';
+  static const String rankHost = 'picf.tgclab.com';
   static const Duration requestTimeout = Duration(seconds: 15);
 
   // 실제 앱과 동일하게 보이도록 — 안드로이드 기기 모델 + dart:io UA.
@@ -16,6 +18,25 @@ class YptApi {
 
   final http.Client _client;
   String? jwt;
+
+  int? get _jwtUserId {
+    final token = jwt;
+    if (token == null) return null;
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return null;
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      if (payload is! Map) return null;
+      return intValue(
+          payload['user_id'] ?? payload['userID'] ?? payload['uid']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  int? get currentUserId => _jwtUserId;
 
   YptApi({http.Client? client}) : _client = client ?? http.Client();
 
@@ -30,6 +51,15 @@ class YptApi {
 
   Future<http.Response> _get(String path) =>
       _client.get(_u(path), headers: _headers()).timeout(requestTimeout);
+
+  Future<http.Response> _getAtHost(
+    String host,
+    String path, {
+    Map<String, String>? queryParameters,
+  }) =>
+      _client
+          .get(Uri.https(host, path, queryParameters), headers: _headers())
+          .timeout(requestTimeout);
 
   Future<http.Response> _post(
     String path,
@@ -137,14 +167,33 @@ class YptApi {
     return null;
   }
 
-  /// GET /logs/category/member/ranks — 카테고리 랭킹 멤버 (type=day/week/month).
-  /// 응답 {s, ms:[{n,sd,ud,si,...}], tc}. sd=공부ms, n=닉네임, si=studiconID.
+  /// GET picf.tgclab.com/logs/category/member/ranks — YPT 랭킹 페이지.
+  /// `categoryId=0` and `groupId=0` request the country-wide ranking.
+  /// Captured response: {s, ms:[{gd,ud,ct,n,g,si,sd,dl}], sc,tc,ic}.
   Future<List<RankMember>> categoryRanks(int categoryId, int countryId,
-      {String type = 'day', int page = 1, required String date}) async {
-    final r = await _get(
-        '/logs/category/member/ranks?date=$date&categoryID=$categoryId&countryID=$countryId&page=$page&type=$type');
+      {String type = 'day',
+      int page = 1,
+      int groupId = 0,
+      bool isCam = false,
+      required String date}) async {
+    final r = await _getAtHost(
+      rankHost,
+      '/logs/category/member/ranks',
+      queryParameters: {
+        'type': type,
+        'countryID': '$countryId',
+        'categoryID': '$categoryId',
+        'groupID': '$groupId',
+        'isCam': '$isCam',
+        'date': date,
+        'page': '$page',
+      },
+    );
     _ensureOk(r, 'logs/category/member/ranks');
     final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'category_ranks_failed');
+    }
     final ms = j['ms'] is List ? j['ms'] as List : const [];
     return ms
         .whereType<Map<String, dynamic>>()
@@ -195,6 +244,16 @@ class YptApi {
     return gs.whereType<Map<String, dynamic>>().map(Group.fromJson).toList();
   }
 
+  /// GET /group/list-time-2R — groups ordered by recent study activity.
+  Future<List<Group>> activeGroups(int countryId, {int page = 1}) async {
+    final r = await _get(
+        '/group/list-time-2R?category_id=0&order_type=studyTime&only_available=false&only_open=false&only_cam=false&page=$page&country_id=$countryId&p=true');
+    _ensureOk(r, 'group/list-time-2R');
+    final j = _decodeObject(r);
+    final gs = j['gs'] is List ? j['gs'] as List : const [];
+    return gs.whereType<Map<String, dynamic>>().map(Group.fromJson).toList();
+  }
+
   /// GET /group/groups/v2 — 내가 속한 그룹. 응답 {s, gs, ms, cs, ps} 4개 배열에 분산.
   Future<List<Group>> myGroups() async {
     final r = await _get('/group/groups/v2');
@@ -225,6 +284,216 @@ class YptApi {
         .toList();
   }
 
+  /// POST /group/join/v2 — join a public group.
+  Future<void> joinGroup(int groupId) async {
+    final r = await _post('/group/join/v2', {'group_id': groupId});
+    _ensureOk(r, 'group/join/v2');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'group_join_failed');
+    }
+  }
+
+  /// GET /chat/group/messages — group chat history.
+  Future<List<GroupMessage>> groupMessages(int groupId) async {
+    final cursor = DateTime.now().toUtc().subtract(const Duration(days: 30));
+    final r = await _get(
+        '/chat/group/messages?group_id=$groupId&from_updated_at=${Uri.encodeQueryComponent(cursor.toIso8601String())}');
+    _ensureOk(r, 'chat/group/messages');
+    final j = _decodeObject(r);
+    final data =
+        j['data'] is Map ? (j['data'] as Map).cast<String, dynamic>() : j;
+    final raw =
+        data['m'] ?? data['ms'] ?? data['messages'] ?? data['gs'] ?? data['cs'];
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'group_messages_failed');
+    }
+    final messages = (raw is List ? raw : const [])
+        .whereType<Map>()
+        .map((item) => GroupMessage.fromJson(item.cast<String, dynamic>()))
+        .toList();
+    messages.sort((a, b) {
+      final aTime = a.sentAt;
+      final bTime = b.sentAt;
+      if (aTime == null || bTime == null) return 0;
+      return aTime.compareTo(bTime);
+    });
+    return messages;
+  }
+
+  /// POST /chat/group/message — send a group chat message.
+  Future<void> sendGroupMessage(int groupId, String message,
+      {required String nickname,
+      required String category,
+      Map<String, dynamic>? parent}) async {
+    final userId = _jwtUserId;
+    if (userId == null || userId <= 0) {
+      throw const YptApiException(
+          'Could not read the account ID from the login token.');
+    }
+    final r = await _post('/chat/group/message', {
+      'group_id': groupId,
+      'nickname': nickname,
+      'category': category,
+      'userID': userId,
+      'message': message,
+      'createdAt': null,
+      'updatedAt': null,
+      if (parent != null) 'parent': parent,
+    });
+    _ensureOk(r, 'chat/group/message');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'group_message_send_failed');
+    }
+  }
+
+  /// POST /chat/group/message/update — add or remove a message reaction.
+  Future<void> setGroupMessageReaction(
+      int groupId, String messageId, String emoji,
+      {required bool remove}) async {
+    final r = await _post('/chat/group/message/update', {
+      'group_id': groupId,
+      'action': remove ? 'remove_reaction' : 'add_reaction',
+      'message_id': messageId,
+      'emoji': emoji,
+    });
+    _ensureOk(r, 'chat/group/message/update');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(
+          j['c']?.toString() ?? 'group_message_reaction_failed');
+    }
+  }
+
+  Future<void> addGroupMessageReaction(
+          int groupId, String messageId, String emoji) =>
+      setGroupMessageReaction(groupId, messageId, emoji, remove: false);
+
+  Future<void> removeGroupMessageReaction(
+          int groupId, String messageId, String emoji) =>
+      setGroupMessageReaction(groupId, messageId, emoji, remove: true);
+
+  /// POST /chat/group/message/update — soft-delete one of the current user's messages.
+  Future<void> deleteGroupMessage(int groupId, String messageId) async {
+    final r = await _post('/chat/group/message/update', {
+      'group_id': groupId,
+      'action': 'delete',
+      'message_id': messageId,
+    });
+    _ensureOk(r, 'chat/group/message/update');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(
+          j['c']?.toString() ?? 'group_message_delete_failed');
+    }
+  }
+
+  /// Request signed PUT URLs, upload the selected image, then post its CDN URLs.
+  Future<void> sendGroupImageMessage(
+    int groupId,
+    Uint8List imageBytes, {
+    required String contentType,
+    required String extension,
+    required String nickname,
+    required String category,
+    required String caption,
+    Map<String, dynamic>? parent,
+  }) async {
+    final userId = _jwtUserId;
+    if (userId == null || userId <= 0) {
+      throw const YptApiException(
+          'Could not read the account ID from the login token.');
+    }
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final baseKey = 'chat/groups/$groupId/${timestamp}_0';
+    final imageUpload = await _presignChatImage(
+      key: '$baseKey.$extension',
+      contentType: contentType,
+      size: imageBytes.length,
+    );
+    final thumbUpload = await _presignChatImage(
+      key: '${baseKey}_thumb.$extension',
+      contentType: contentType,
+      size: imageBytes.length,
+    );
+    await _putPresignedImage(imageUpload, imageBytes);
+    await _putPresignedImage(thumbUpload, imageBytes);
+
+    final r = await _post('/chat/group/message', {
+      'group_id': groupId,
+      'nickname': nickname,
+      'category': category,
+      'userID': userId,
+      'message': caption.isEmpty ? 'Photo' : caption,
+      'image': imageUpload.readUrl,
+      'thumbnail': thumbUpload.readUrl,
+      'createdAt': null,
+      'updatedAt': null,
+      if (parent != null) 'parent': parent,
+    });
+    _ensureOk(r, 'chat/group/message');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'group_image_send_failed');
+    }
+  }
+
+  Future<_PresignedChatImage> _presignChatImage({
+    required String key,
+    required String contentType,
+    required int size,
+  }) async {
+    final r = await _post('/file/presigned', {
+      'c': false,
+      'version': 2,
+      'operation': 'upload',
+      'method': 'PUT',
+      'expires_in': 3600,
+      'content_type': contentType,
+      'key': key,
+      'files': [
+        {'key': key, 'content_type': contentType, 'size': size}
+      ],
+    });
+    _ensureOk(r, 'file/presigned');
+    final j = _decodeObject(r);
+    if (j['s'] != true || j['items'] is! List || (j['items'] as List).isEmpty) {
+      throw YptApiException(j['c']?.toString() ?? 'file_presign_failed');
+    }
+    final item = (j['items'] as List).first;
+    if (item is! Map) throw const YptApiException('Invalid presign response.');
+    final targets = item['targets'];
+    if (targets is! List || targets.isEmpty || targets.first is! Map) {
+      throw const YptApiException(
+          'Presign response did not include an upload URL.');
+    }
+    final target = targets.first as Map;
+    final url = target['url']?.toString() ?? '';
+    final readUrl = item['read_url']?.toString() ?? '';
+    if (url.isEmpty || readUrl.isEmpty) {
+      throw const YptApiException(
+          'Presign response did not include image URLs.');
+    }
+    final headers = <String, String>{};
+    if (target['headers'] is Map) {
+      (target['headers'] as Map).forEach((key, value) {
+        headers[key.toString()] = value.toString();
+      });
+    }
+    return _PresignedChatImage(url: url, readUrl: readUrl, headers: headers);
+  }
+
+  Future<void> _putPresignedImage(
+      _PresignedChatImage upload, Uint8List bytes) async {
+    final response = await _client
+        .put(Uri.parse(upload.url), headers: upload.headers, body: bytes)
+        .timeout(const Duration(seconds: 60));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw YptApiException('Image upload HTTP ${response.statusCode}');
+    }
+  }
+
   /// POST /study/start — 타이머 시작. 응답에 dayLog 포함.
   Future<DayLog?> studyStart(String subject, {int? taskId}) async {
     final r = await _post('/study/start',
@@ -248,6 +517,18 @@ class YptApi {
     }
     throw YptApiException(j['c']?.toString() ?? 'study/stop failed');
   }
+}
+
+class _PresignedChatImage {
+  final String url;
+  final String readUrl;
+  final Map<String, String> headers;
+
+  const _PresignedChatImage({
+    required this.url,
+    required this.readUrl,
+    required this.headers,
+  });
 }
 
 class YptApiException implements Exception {

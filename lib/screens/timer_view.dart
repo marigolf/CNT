@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_state.dart';
+import '../app_text.dart';
 import '../main.dart' show kBrand, kCard, kCard2;
 import '../models.dart';
 
@@ -18,6 +19,7 @@ class TimerView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
+    final text = (String key) => AppText.text(st.languageCode, key);
     final user = st.user!;
     final baseMs = st.todayStudyMs; // 과목별 합산 (타이머+수동추가)
     final liveMs = baseMs + (st.studying ? st.elapsed.inMilliseconds : 0);
@@ -39,7 +41,7 @@ class TimerView extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text("TODAY",
+                  Text(text('today'),
                       style: TextStyle(
                           color: Colors.grey[500],
                           fontSize: 12,
@@ -67,7 +69,7 @@ class TimerView extends StatelessWidget {
                               fontSize: 13)),
                     )
                   else
-                    Text("Tap a subject to start",
+                    Text(text('tap_subject'),
                         style:
                             TextStyle(color: Colors.grey[600], fontSize: 12)),
                 ],
@@ -96,7 +98,7 @@ class TimerView extends StatelessWidget {
                         strokeWidth: 2, color: Colors.white),
                   )
                 : const Icon(Icons.stop_rounded),
-            label: const Text('STOP',
+            label: Text(text('stop'),
                 style:
                     TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1)),
           )
@@ -123,7 +125,7 @@ class TimerView extends StatelessWidget {
                       : Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text('No subjects loaded',
+                            Text(text('no_subjects'),
                                 style: TextStyle(
                                     color: Colors.grey[600], fontSize: 13)),
                             const SizedBox(height: 12),
@@ -131,7 +133,7 @@ class TimerView extends StatelessWidget {
                               onPressed: () =>
                                   context.read<AppState>().reloadProfile(),
                               icon: const Icon(Icons.refresh, size: 18),
-                              label: const Text('Refresh'),
+                              label: Text(text('refresh')),
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: kBrand,
                                 side: BorderSide(
@@ -147,7 +149,8 @@ class TimerView extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   itemCount: user.subjects.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) => _SubjectCard(subject: user.subjects[i]),
+                  itemBuilder: (_, i) =>
+                      _SubjectCard(subject: user.subjects[i]),
                 ),
         ),
       ],

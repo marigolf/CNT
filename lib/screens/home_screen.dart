@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_state.dart';
+import '../app_text.dart';
+import 'language_settings.dart';
 import 'timer_view.dart';
 import 'stats_view.dart';
 import 'groups_view.dart';
@@ -17,6 +19,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
+    final text = (String key) => AppText.text(st.languageCode, key);
     final user = st.user;
     if (user == null) return const SizedBox.shrink();
 
@@ -28,12 +31,13 @@ class _HomeScreenState extends State<HomeScreen> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          const LanguageSettingsButton(),
           Padding(
             padding: const EdgeInsets.only(right: 6),
             child: Center(child: _CategoryPill(user.category)),
           ),
           IconButton(
-            tooltip: 'Log out',
+            tooltip: text('logout'),
             icon: const Icon(Icons.logout),
             onPressed: () => context.read<AppState>().logout(),
           ),
@@ -46,19 +50,19 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
+        destinations: [
           NavigationDestination(
               icon: Icon(Icons.timer_outlined),
               selectedIcon: Icon(Icons.timer),
-              label: 'Timer'),
+              label: text('timer')),
           NavigationDestination(
               icon: Icon(Icons.bar_chart_outlined),
               selectedIcon: Icon(Icons.bar_chart),
-              label: 'Stats'),
+              label: text('stats')),
           NavigationDestination(
               icon: Icon(Icons.groups_outlined),
               selectedIcon: Icon(Icons.groups),
-              label: 'Groups'),
+              label: text('groups')),
         ],
       ),
     );

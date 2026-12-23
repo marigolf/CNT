@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_state.dart';
+import '../app_text.dart';
 import '../models.dart';
 import 'timer_view.dart' show fmtMs;
 
@@ -11,17 +13,32 @@ class StatsView extends StatefulWidget {
 }
 
 class _StatsViewState extends State<StatsView> {
+  Timer? _activeRankTicker;
+
   @override
   void initState() {
     super.initState();
+    _activeRankTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final hasActiveRank =
+          context.read<AppState>().ranks.any((rank) => rank.studying);
+      if (hasActiveRank) setState(() {});
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<AppState>().loadStats();
     });
   }
 
   @override
+  void dispose() {
+    _activeRankTicker?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
+    final text = (String key) => AppText.text(st.languageCode, key);
     final user = st.user!;
     final dl = user.dayLog;
     int t(Subject s) => st.subjectStudyMs(s);
@@ -34,7 +51,7 @@ class _StatsViewState extends State<StatsView> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Today · ${AppState.todayStr()}',
+          Text('${text('today')} · ${AppState.todayStr()}',
               style:
                   const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           if (st.statsErrorText != null) ...[
@@ -48,17 +65,18 @@ class _StatsViewState extends State<StatsView> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              _stat('Study', fmtMs(dl?.studyMs ?? 0), const Color(0xFFE8552D)),
-              _stat(
-                  'Max session', fmtMs(dl?.maxStudyMs ?? 0), Colors.blueAccent),
-              _stat('Added', fmtMs(dl?.addedMs ?? 0), Colors.greenAccent),
+              _stat(text('study'), fmtMs(dl?.studyMs ?? 0),
+                  const Color(0xFFE8552D)),
+              _stat(text('max_session'), fmtMs(dl?.maxStudyMs ?? 0),
+                  Colors.blueAccent),
+              _stat(text('added'), fmtMs(dl?.addedMs ?? 0), Colors.greenAccent),
               if ((dl?.restMs ?? 0) > 0)
-                _stat('Rest', fmtMs(dl!.restMs), Colors.grey),
+                _stat(text('rest'), fmtMs(dl!.restMs), Colors.grey),
             ],
           ),
           const SizedBox(height: 24),
           // 과목별 막대
-          const Text('By Subject',
+          Text(text('today_by_subject'),
               style: TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           ...subjects.map((s) => Padding(
@@ -93,9 +111,9 @@ class _StatsViewState extends State<StatsView> {
           const SizedBox(height: 24),
           // 내 랭킹
           Text(
-              'Category Ranking${user.category.isNotEmpty ? ' · ${user.category}' : ''}',
+              '${text('category_ranking')}${user.category.isNotEmpty ? ' · ${user.category}' : ''}',
               style: const TextStyle(fontWeight: FontWeight.bold)),
-          Text('Top studiers in your category (not a group)',
+          Text(text('top_category'),
               style: TextStyle(color: Colors.grey[600], fontSize: 11)),
           const SizedBox(height: 8),
           if (st.statsLoading)
@@ -108,7 +126,7 @@ class _StatsViewState extends State<StatsView> {
               child: ListTile(
                 leading:
                     const Icon(Icons.emoji_events, color: Color(0xFFE8552D)),
-                title: const Text('My Rank'),
+                title: Text(text('my_rank')),
                 trailing: Text(st.myRank != null ? '#${st.myRank}' : '—',
                     style: const TextStyle(
                         fontSize: 18, fontWeight: FontWeight.bold)),
@@ -116,7 +134,7 @@ class _StatsViewState extends State<StatsView> {
             ),
             const SizedBox(height: 8),
             if (st.ranks.isNotEmpty)
-              const Text("Today's Top Studiers",
+              Text(text('country_ranking'),
                   style: TextStyle(color: Colors.grey, fontSize: 12)),
             ...st.ranks.asMap().entries.map((e) => ListTile(
                   dense: true,
@@ -125,11 +143,24 @@ class _StatsViewState extends State<StatsView> {
                       child: Text('${e.key + 1}',
                           style: const TextStyle(fontSize: 12))),
                   title: Text(e.value.nickname),
-                  trailing: Text(fmtMs(e.value.studyMs),
+                  trailing: Text(fmtMs(e.value.currentStudyMs),
                       style: const TextStyle(
                           color: Colors.grey,
                           fontFeatures: [FontFeature.tabularFigures()])),
                 )),
+            if (st.rankHasMore)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: st.rankLoadingMore
+                      ? const CircularProgressIndicator()
+                      : OutlinedButton(
+                          onPressed: () =>
+                              context.read<AppState>().loadMoreRanks(),
+                          child: Text(text('load_more')),
+                        ),
+                ),
+              ),
           ],
         ],
       ),

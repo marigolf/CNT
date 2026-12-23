@@ -8,6 +8,7 @@ import 'social_auth.dart';
 class AppState extends ChangeNotifier {
   final YptApi api = YptApi();
   UserData? user;
+  String languageCode = 'en';
   bool loading = false;
   String? errorText;
 
@@ -64,9 +65,16 @@ class AppState extends ChangeNotifier {
   List<RankMember> ranks = [];
   bool statsLoading = false;
   String? statsErrorText;
+  static const int _rankPageSize = 28;
+  int _rankPage = 0;
+  bool rankHasMore = false;
+  bool rankLoadingMore = false;
+
+  int? get currentUserId => api.currentUserId;
 
   // 그룹 상태
   List<Group> groups = [];
+  List<Group> activeGroups = [];
   List<Group> joinedGroups = [];
   bool groupsLoading = false;
   String? groupsErrorText;
@@ -79,6 +87,11 @@ class AppState extends ChangeNotifier {
     try {
       joinedGroups = await api.myGroups();
       groups = await api.browseGroups(user!.countryId);
+      try {
+        activeGroups = await api.activeGroups(user!.countryId);
+      } catch (_) {
+        activeGroups = [];
+      }
     } catch (e) {
       groupsErrorText = 'Could not load groups: ${_readableError(e)}';
     }
@@ -88,6 +101,56 @@ class AppState extends ChangeNotifier {
 
   Future<List<GroupMember>> fetchMembers(int groupId) =>
       api.groupMembers(groupId, user!.countryId);
+
+  Future<void> joinGroup(int groupId) async {
+    await api.joinGroup(groupId);
+    await loadGroups();
+  }
+
+  Future<List<GroupMessage>> fetchGroupMessages(int groupId) =>
+      api.groupMessages(groupId);
+
+  Future<void> sendGroupMessage(int groupId, String message,
+      {GroupMessage? replyTo}) {
+    final currentUser = user;
+    if (currentUser == null) {
+      throw StateError('Sign in before sending a group message.');
+    }
+    return api.sendGroupMessage(groupId, message,
+        nickname: currentUser.nickname,
+        category: currentUser.category,
+        parent: replyTo?.toReplyParent());
+  }
+
+  Future<void> addGroupMessageReaction(
+          int groupId, String messageId, String emoji) =>
+      api.addGroupMessageReaction(groupId, messageId, emoji);
+
+  Future<void> removeGroupMessageReaction(
+          int groupId, String messageId, String emoji) =>
+      api.removeGroupMessageReaction(groupId, messageId, emoji);
+
+  Future<void> deleteGroupMessage(int groupId, String messageId) =>
+      api.deleteGroupMessage(groupId, messageId);
+
+  Future<void> sendGroupImageMessage(
+      int groupId, Uint8List imageBytes, String contentType, String extension,
+      {String caption = '', GroupMessage? replyTo}) {
+    final currentUser = user;
+    if (currentUser == null) {
+      throw StateError('Sign in before sending a group image.');
+    }
+    return api.sendGroupImageMessage(
+      groupId,
+      imageBytes,
+      contentType: contentType,
+      extension: extension,
+      nickname: currentUser.nickname,
+      category: currentUser.category,
+      caption: caption,
+      parent: replyTo?.toReplyParent(),
+    );
+  }
 
   bool get loggedIn => user != null && api.jwt != null;
   bool get studying => activeSubject != null;
@@ -117,6 +180,10 @@ class AppState extends ChangeNotifier {
     if (user == null) return;
     statsLoading = true;
     statsErrorText = null;
+    ranks = [];
+    _rankPage = 0;
+    rankHasMore = false;
+    rankLoadingMore = false;
     notifyListeners();
     // 각각 독립 실행 — 하나 실패해도 나머지는 로드 (랭킹이 과목시간 실패에 막히지 않게)
     try {
@@ -128,15 +195,50 @@ class AppState extends ChangeNotifier {
       statsErrorText = 'Could not load rank: ${_readableError(e)}';
     }
     try {
-      ranks = await api.categoryRanks(user!.categoryId, user!.countryId,
-          date: todayStr(), type: 'day');
-    } catch (_) {}
+      final firstPage = await api.categoryRanks(0, user!.countryId,
+          date: todayStr(), type: 'day', page: 1, groupId: 0, isCam: false);
+      ranks = firstPage;
+      _rankPage = 1;
+      rankHasMore = firstPage.length >= _rankPageSize;
+    } catch (e) {
+      statsErrorText ??= 'Could not load ranking: ${_readableError(e)}';
+    }
     statsLoading = false;
     notifyListeners();
   }
 
+  Future<void> loadMoreRanks() async {
+    if (user == null || !rankHasMore || rankLoadingMore) return;
+    rankLoadingMore = true;
+    notifyListeners();
+    try {
+      final nextPage = _rankPage + 1;
+      final page = await api.categoryRanks(0, user!.countryId,
+          date: todayStr(),
+          type: 'day',
+          page: nextPage,
+          groupId: 0,
+          isCam: false);
+      final existingIds = ranks.map((member) => member.userId).toSet();
+      final appended = <RankMember>[];
+      for (final member in page) {
+        if (existingIds.add(member.userId)) appended.add(member);
+      }
+      ranks = [...ranks, ...appended];
+      _rankPage = nextPage;
+      rankHasMore = page.length >= _rankPageSize;
+    } catch (e) {
+      statsErrorText = 'Could not load more ranking: ${_readableError(e)}';
+    } finally {
+      rankLoadingMore = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> tryAutoLogin() async {
     final sp = await SharedPreferences.getInstance();
+    languageCode = sp.getString('language_code') ?? 'en';
+    notifyListeners();
     final t = sp.getString('jwt');
     if (t == null || t.isEmpty) return;
     api.jwt = t;
@@ -152,6 +254,16 @@ class AppState extends ChangeNotifier {
     }
     loading = false;
     notifyListeners();
+  }
+
+  Future<void> setLanguage(String code) async {
+    if (!const {'en', 'tr', 'ku'}.contains(code) || code == languageCode) {
+      return;
+    }
+    languageCode = code;
+    notifyListeners();
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString('language_code', code);
   }
 
   Future<bool> login(String email, String password) async {
@@ -228,7 +340,11 @@ class AppState extends ChangeNotifier {
     subjectTimes = {};
     myRank = null;
     ranks = [];
+    _rankPage = 0;
+    rankHasMore = false;
+    rankLoadingMore = false;
     groups = [];
+    activeGroups = [];
     joinedGroups = [];
     errorText = null;
     timerErrorText = null;

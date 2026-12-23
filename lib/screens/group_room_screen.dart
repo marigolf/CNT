@@ -1,24 +1,38 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'package:provider/provider.dart';
 import '../app_state.dart';
+import '../app_text.dart';
 import '../models.dart';
 import '../main.dart' show kBrand, kCard;
 import 'timer_view.dart' show fmtMs;
+import 'group_chat_screen.dart';
 
 class GroupRoomScreen extends StatefulWidget {
   final Group group;
-  const GroupRoomScreen({super.key, required this.group});
+  final bool joined;
+  const GroupRoomScreen({super.key, required this.group, required this.joined});
   @override
   State<GroupRoomScreen> createState() => _GroupRoomScreenState();
 }
 
 class _GroupRoomScreenState extends State<GroupRoomScreen> {
   late Future<List<GroupMember>> _future;
+  Timer? _liveTicker;
 
   @override
   void initState() {
     super.initState();
     _future = context.read<AppState>().fetchMembers(widget.group.id);
+    _liveTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _liveTicker?.cancel();
+    super.dispose();
   }
 
   void _reload() {
@@ -30,12 +44,22 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
   @override
   Widget build(BuildContext context) {
     final g = widget.group;
+    final language = context.watch<AppState>().languageCode;
+    final text = (String key) => AppText.text(language, key);
     return Scaffold(
       appBar: AppBar(
         title: Text(g.title),
         actions: [
+          if (widget.joined)
+            IconButton(
+              tooltip: text('group_chat'),
+              icon: const Icon(Icons.chat_bubble_outline),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => GroupChatScreen(group: widget.group),
+              )),
+            ),
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: text('refresh'),
             icon: const Icon(Icons.refresh),
             onPressed: _reload,
           ),
@@ -57,8 +81,8 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
                   decoration: BoxDecoration(
                       color: kBrand.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(14)),
-                  child: const Icon(Icons.groups_rounded,
-                      color: kBrand, size: 28),
+                  child:
+                      const Icon(Icons.groups_rounded, color: kBrand, size: 28),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -76,20 +100,21 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
                             style: TextStyle(
                                 color: Colors.grey[400], fontSize: 12)),
                       const SizedBox(height: 4),
-                      Text('${g.category} · ${g.memberCount} members · owner ${g.owner}',
-                          style: TextStyle(
-                              color: Colors.grey[500], fontSize: 11)),
+                      Text(
+                          '${g.category} · ${g.memberCount} ${text('members')} · ${text('owner')} ${g.owner}',
+                          style:
+                              TextStyle(color: Colors.grey[500], fontSize: 11)),
                     ],
                   ),
                 ),
               ],
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
-                Text('Members',
+                Text(text('members'),
                     style: TextStyle(fontWeight: FontWeight.bold)),
               ],
             ),
@@ -109,24 +134,25 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text('Could not load members',
+                          Text(text('could_not_load_members'),
                               style: TextStyle(color: Colors.redAccent)),
                           const SizedBox(height: 12),
                           OutlinedButton.icon(
                             onPressed: _reload,
                             icon: const Icon(Icons.refresh),
-                            label: const Text('Retry'),
+                            label: Text(text('retry')),
                           ),
                         ],
                       ),
                     ),
                   );
                 }
-                final members = [...snap.data!]
-                  ..sort((a, b) => b.studyMs.compareTo(a.studyMs));
+                final members = [
+                  ...snap.data!
+                ]..sort((a, b) => b.currentStudyMs.compareTo(a.currentStudyMs));
                 if (members.isEmpty) {
                   return Center(
-                      child: Text('No members visible (private group)',
+                      child: Text(text('no_members'),
                           style: TextStyle(color: Colors.grey[600])));
                 }
                 return ListView.separated(
@@ -157,8 +183,8 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
                                 decoration: BoxDecoration(
                                   color: Colors.greenAccent,
                                   shape: BoxShape.circle,
-                                  border:
-                                      Border.all(color: const Color(0xFF0D0D0F), width: 2),
+                                  border: Border.all(
+                                      color: const Color(0xFF0D0D0F), width: 2),
                                 ),
                               ),
                             ),
@@ -167,9 +193,9 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
                       title: Text(m.nickname,
                           maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(m.category,
-                          style: TextStyle(
-                              color: Colors.grey[600], fontSize: 12)),
-                      trailing: Text(fmtMs(m.studyMs),
+                          style:
+                              TextStyle(color: Colors.grey[600], fontSize: 12)),
+                      trailing: Text(fmtMs(m.currentStudyMs),
                           style: const TextStyle(
                               color: Colors.grey,
                               fontFeatures: [FontFeature.tabularFigures()])),
