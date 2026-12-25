@@ -51,7 +51,7 @@ class _StatsViewState extends State<StatsView> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('${text('today')} · ${AppState.todayStr()}',
+          Text('${text('today')} · ${st.activeStatsDate}',
               style:
                   const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           if (st.statsErrorText != null) ...[

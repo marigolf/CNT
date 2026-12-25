@@ -1,16 +1,51 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'app_text.dart';
+import 'desktop_shell.dart';
 import 'ypt_api.dart';
 import 'models.dart';
 import 'social_auth.dart';
 
+enum StopPhase {
+  idle,
+  savingLocal,
+  waitingServer,
+  refreshingTotals,
+  confirmed,
+  confirmedRefreshFailed,
+  unconfirmed,
+}
+
 class AppState extends ChangeNotifier {
-  final YptApi api = YptApi();
+  final YptApi api;
+  final DesktopShellBridge desktopShell;
+  final bool enableBadgePolling;
+  AppState({
+    YptApi? api,
+    DesktopShellBridge? desktopShell,
+    this.enableBadgePolling = true,
+  })  : api = api ?? YptApi(),
+        desktopShell = desktopShell ?? DesktopShellBridge();
   UserData? user;
+  bool onboardingInProgress = false;
+  int _authEpoch = 0;
   String languageCode = 'en';
   bool loading = false;
   String? errorText;
+
+  // Windows 배경 실행 / 알림 상태
+  bool backgroundTrayEnabled = true;
+  bool launchAtStartupEnabled = false;
+  bool desktopNotificationsEnabled = true;
+  List<UserNotification> notifications = [];
+  Set<String> seenNotificationIds = {};
+  final Set<String> _alertedNotificationIds = {};
+  Map<int, int> _notifiedUnreadByGroup = {};
+  int? _loadedAlertStateUserId;
+  bool notificationsLoading = false;
+  String? notificationsError;
 
   // 타이머 상태
   Subject? activeSubject;
@@ -19,6 +54,10 @@ class AppState extends ChangeNotifier {
   Duration elapsed = Duration.zero;
   bool timerLoading = false;
   String? timerErrorText;
+  StopPhase stopPhase = StopPhase.idle;
+  int? lastStopLocalMs;
+  int? lastStopServerMs;
+  bool stopTimedOut = false;
 
   // 과목별 오늘 공부시간. /logs/day 응답이 비거나 제목 표기가 살짝 달라도
   // reload/info 의 subject 시간 값을 fallback으로 쓴다.
@@ -67,44 +106,510 @@ class AppState extends ChangeNotifier {
   String? statsErrorText;
   static const int _rankPageSize = 28;
   int _rankPage = 0;
+  String? _activeRankDate;
   bool rankHasMore = false;
   bool rankLoadingMore = false;
+
+  String get activeStatsDate => _activeRankDate ?? _currentLogDate();
 
   int? get currentUserId => api.currentUserId;
 
   // 그룹 상태
   List<Group> groups = [];
-  List<Group> activeGroups = [];
   List<Group> joinedGroups = [];
+  List<Group> searchResults = [];
   bool groupsLoading = false;
-  String? groupsErrorText;
+  bool groupsLoadingMore = false;
+  bool groupsHasMore = false;
+  int _browsePage = 1;
+  String? groupsLoadMoreError;
+  bool searchLoading = false;
+  bool searchLoadingMore = false;
+  bool searchHasMore = false;
+  int _searchPage = 1;
+  String activeSearchQuery = '';
+  int _searchRequestSeq = 0;
+  String? searchErrorText;
+  String? searchLoadMoreError;
+  Map<String, String> groupSectionErrors = {};
+  Map<int, int> groupUnreadCounts = {};
+  Timer? _badgePoller;
 
-  Future<void> loadGroups() async {
-    if (user == null) return;
-    groupsLoading = true;
-    groupsErrorText = null;
+  int get totalUnreadGroupMessages =>
+      groupUnreadCounts.values.fold(0, (a, b) => a + b);
+
+  int get unreadNotificationCount =>
+      notifications.where((n) => !seenNotificationIds.contains(n.id)).length;
+
+  int unreadCountForGroup(int groupId) => groupUnreadCounts[groupId] ?? 0;
+
+  void _startBadgePolling() {
+    if (!enableBadgePolling || api.jwt == null || user == null) return;
+    _badgePoller?.cancel();
+    _badgePoller = Timer.periodic(const Duration(seconds: 45), (_) {
+      refreshGroupChatBadges();
+      refreshNotifications();
+    });
+  }
+
+  Future<void> _ensureAlertStateLoaded() async {
+    final uid = api.currentUserId;
+    if (uid == null || uid <= 0 || _loadedAlertStateUserId == uid) return;
+    final sp = await SharedPreferences.getInstance();
+    final storedSeen = sp.getStringList('seen_notifications_$uid') ?? const [];
+    seenNotificationIds = storedSeen.toSet();
+    _alertedNotificationIds
+      ..clear()
+      ..addAll(storedSeen);
+
+    final rawBadges = sp.getString('notified_chat_badges_$uid');
+    final parsedBadges = <int, int>{};
+    if (rawBadges != null && rawBadges.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawBadges);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            final gid = int.tryParse(k.toString());
+            final cnt = intValue(v);
+            if (gid != null && gid > 0 && cnt > 0) parsedBadges[gid] = cnt;
+          });
+        }
+      } catch (_) {}
+    }
+    _notifiedUnreadByGroup = parsedBadges;
+    _loadedAlertStateUserId = uid;
+  }
+
+  Future<void> _persistNotifiedBadges() async {
+    final uid = api.currentUserId;
+    if (uid == null || uid <= 0) return;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final encoded = <String, int>{};
+      _notifiedUnreadByGroup.forEach((k, v) {
+        if (v > 0) encoded['$k'] = v;
+      });
+      await sp.setString('notified_chat_badges_$uid', jsonEncode(encoded));
+    } catch (_) {}
+  }
+
+  Future<void> _persistSeenNotifications() async {
+    final uid = api.currentUserId;
+    if (uid == null || uid <= 0) return;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final trimmed = seenNotificationIds.take(300).toList();
+      await sp.setStringList('seen_notifications_$uid', trimmed);
+    } catch (_) {}
+  }
+
+  Future<void> refreshGroupChatBadges() async {
+    final currentUser = user;
+    final epoch = _authEpoch;
+    if (currentUser == null || api.jwt == null) return;
+    try {
+      await _ensureAlertStateLoaded();
+      final counts = await api.groupChatBadges();
+      if (user == null || epoch != _authEpoch) return;
+      groupUnreadCounts = counts;
+
+      final newlyIncreased = <int, int>{};
+      var changedNotified = false;
+      for (final prevId in _notifiedUnreadByGroup.keys.toList()) {
+        if ((counts[prevId] ?? 0) == 0) {
+          _notifiedUnreadByGroup.remove(prevId);
+          changedNotified = true;
+        }
+      }
+      counts.forEach((groupId, unread) {
+        final previous = _notifiedUnreadByGroup[groupId] ?? 0;
+        if (unread > previous) {
+          newlyIncreased[groupId] = unread;
+          _notifiedUnreadByGroup[groupId] = unread;
+          changedNotified = true;
+        } else if (unread < previous) {
+          _notifiedUnreadByGroup[groupId] = unread;
+          changedNotified = true;
+        }
+      });
+      if (changedNotified) {
+        unawaited(_persistNotifiedBadges());
+      }
+      notifyListeners();
+
+      if (desktopNotificationsEnabled && newlyIncreased.isNotEmpty) {
+        final groupTitles = <int, String>{
+          for (final g in joinedGroups) g.id: g.title,
+          for (final g in groups) g.id: g.title,
+        };
+        final parts = newlyIncreased.entries.take(3).map((e) {
+          final name = groupTitles[e.key] ?? '#${e.key}';
+          return '$name (${e.value})';
+        }).join(', ');
+        unawaited(
+          desktopShell.showNotification(
+            title: AppText.text(languageCode, 'new_group_messages_title'),
+            body: parts,
+          ),
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> refreshNotifications({bool allowDesktopAlert = true}) async {
+    final currentUser = user;
+    final epoch = _authEpoch;
+    if (currentUser == null || api.jwt == null || notificationsLoading) return;
+    notificationsLoading = true;
+    notificationsError = null;
     notifyListeners();
     try {
-      joinedGroups = await api.myGroups();
-      groups = await api.browseGroups(user!.countryId);
-      try {
-        activeGroups = await api.activeGroups(user!.countryId);
-      } catch (_) {
-        activeGroups = [];
+      await _ensureAlertStateLoaded();
+      final list = await api.userNotifications();
+      if (user == null || epoch != _authEpoch) return;
+      notifications = list;
+
+      final freshAlerts = <UserNotification>[];
+      for (final item in list) {
+        if (!seenNotificationIds.contains(item.id) &&
+            _alertedNotificationIds.add(item.id)) {
+          freshAlerts.add(item);
+        }
+      }
+      if (desktopNotificationsEnabled &&
+          allowDesktopAlert &&
+          freshAlerts.isNotEmpty) {
+        final first = freshAlerts.first;
+        final title = first.title.isNotEmpty
+            ? first.title
+            : AppText.text(languageCode, 'new_notification_title');
+        final body = freshAlerts.length == 1
+            ? first.message
+            : '${first.message} (+${freshAlerts.length - 1})';
+        unawaited(desktopShell.showNotification(title: title, body: body));
       }
     } catch (e) {
-      groupsErrorText = 'Could not load groups: ${_readableError(e)}';
+      if (user != null && epoch == _authEpoch) {
+        notificationsError = _readableError(e);
+      }
+    } finally {
+      notificationsLoading = false;
+      if (epoch == _authEpoch) notifyListeners();
     }
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    if (notifications.isEmpty) return;
+    var added = false;
+    for (final n in notifications) {
+      if (seenNotificationIds.add(n.id)) added = true;
+      _alertedNotificationIds.add(n.id);
+    }
+    if (added) {
+      notifyListeners();
+      await _persistSeenNotifications();
+    }
+  }
+
+  void markGroupChatRead(int groupId) {
+    final hadNotified = _notifiedUnreadByGroup.remove(groupId) != null;
+    if (hadNotified) {
+      unawaited(_persistNotifiedBadges());
+    }
+    if ((groupUnreadCounts[groupId] ?? 0) == 0) return;
+    groupUnreadCounts = {...groupUnreadCounts, groupId: 0};
+    notifyListeners();
+  }
+
+  Future<void> loadGroups() async {
+    final currentUser = user;
+    final epoch = _authEpoch;
+    if (currentUser == null || groupsLoading) return;
+    groupsLoading = true;
+    groupsLoadingMore = false;
+    groupsLoadMoreError = null;
+    groupSectionErrors = {};
+    notifyListeners();
+    Future<void> loadSection(
+      String section,
+      Future<List<Group>> request,
+      void Function(List<Group>) update,
+    ) async {
+      try {
+        final result = await request;
+        if (user != null && epoch == _authEpoch) update(result);
+      } catch (e) {
+        if (user != null && epoch == _authEpoch) {
+          groupSectionErrors[section] = _readableError(e);
+        }
+      }
+      if (user != null && epoch == _authEpoch) notifyListeners();
+    }
+    await Future.wait([
+      loadSection('my_groups', api.myGroups(), (value) => joinedGroups = value),
+      loadSection('browse_groups', api.browseGroups(currentUser.countryId, page: 1),
+          (value) {
+        groups = value;
+        _browsePage = 1;
+        groupsHasMore = value.isNotEmpty;
+      }),
+    ]);
     groupsLoading = false;
     notifyListeners();
+    await refreshGroupChatBadges();
+  }
+
+  Future<void> searchGroups(String query) async {
+    final currentUser = user;
+    final epoch = _authEpoch;
+    final trimmed = query.trim();
+    if (currentUser == null) return;
+    if (trimmed.isEmpty) {
+      clearGroupSearch();
+      return;
+    }
+    final seq = ++_searchRequestSeq;
+    activeSearchQuery = trimmed;
+    searchLoading = true;
+    searchLoadingMore = false;
+    searchHasMore = false;
+    _searchPage = 1;
+    searchErrorText = null;
+    searchLoadMoreError = null;
+    notifyListeners();
+    try {
+      final results = await api.searchGroups(trimmed, page: 1);
+      if (user == null || epoch != _authEpoch || seq != _searchRequestSeq) {
+        return;
+      }
+      searchResults = results;
+      _searchPage = 1;
+      searchHasMore = results.isNotEmpty;
+    } catch (e) {
+      if (user == null || epoch != _authEpoch || seq != _searchRequestSeq) {
+        return;
+      }
+      searchErrorText = _readableError(e);
+      searchResults = [];
+    } finally {
+      if (user != null && epoch == _authEpoch && seq == _searchRequestSeq) {
+        searchLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> loadMoreSearchGroups() async {
+    final currentUser = user;
+    final epoch = _authEpoch;
+    if (currentUser == null ||
+        activeSearchQuery.isEmpty ||
+        searchLoading ||
+        searchLoadingMore ||
+        !searchHasMore) {
+      return;
+    }
+    final seq = _searchRequestSeq;
+    final query = activeSearchQuery;
+    searchLoadingMore = true;
+    searchLoadMoreError = null;
+    notifyListeners();
+    try {
+      final nextPage = _searchPage + 1;
+      final page = await api.searchGroups(query, page: nextPage);
+      if (user == null || epoch != _authEpoch || seq != _searchRequestSeq) {
+        return;
+      }
+      final existingIds = searchResults.map((group) => group.id).toSet();
+      final appended = <Group>[];
+      for (final group in page) {
+        if (existingIds.add(group.id)) appended.add(group);
+      }
+      searchResults = [...searchResults, ...appended];
+      _searchPage = nextPage;
+      searchHasMore = appended.isNotEmpty;
+    } catch (e) {
+      if (user != null && epoch == _authEpoch && seq == _searchRequestSeq) {
+        searchLoadMoreError = _readableError(e);
+      }
+    } finally {
+      if (seq == _searchRequestSeq) {
+        searchLoadingMore = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void clearGroupSearch() {
+    _searchRequestSeq++;
+    activeSearchQuery = '';
+    searchResults = [];
+    searchLoading = false;
+    searchLoadingMore = false;
+    searchHasMore = false;
+    _searchPage = 1;
+    searchErrorText = null;
+    searchLoadMoreError = null;
+    notifyListeners();
+  }
+
+  Future<void> loadMoreGroups() async {
+    final currentUser = user;
+    final epoch = _authEpoch;
+    if (currentUser == null || groupsLoading || groupsLoadingMore || !groupsHasMore) {
+      return;
+    }
+    groupsLoadingMore = true;
+    groupsLoadMoreError = null;
+    notifyListeners();
+    try {
+      final nextPage = _browsePage + 1;
+      final page = await api.browseGroups(currentUser.countryId, page: nextPage);
+      if (user == null || epoch != _authEpoch) return;
+      final existingIds = groups.map((group) => group.id).toSet();
+      final appended = <Group>[];
+      for (final group in page) {
+        if (existingIds.add(group.id)) appended.add(group);
+      }
+      groups = [...groups, ...appended];
+      _browsePage = nextPage;
+      groupsHasMore = appended.isNotEmpty;
+    } catch (e) {
+      if (user != null && epoch == _authEpoch) {
+        groupsLoadMoreError = _readableError(e);
+      }
+    } finally {
+      groupsLoadingMore = false;
+      notifyListeners();
+    }
   }
 
   Future<List<GroupMember>> fetchMembers(int groupId) =>
       api.groupMembers(groupId, user!.countryId);
 
-  Future<void> joinGroup(int groupId) async {
-    await api.joinGroup(groupId);
+  Future<MemberDialogInfo?> fetchMemberDialog(int groupId, GroupMember member) {
+    if (member.groupUserId <= 0) return Future.value(null);
+    final date = member.studyDate.isNotEmpty
+        ? member.studyDate
+        : _currentLogDate();
+    return api.groupMemberDialog(
+      memberId: member.userId,
+      date: date,
+      groupUserId: member.groupUserId,
+      groupId: groupId,
+    );
+  }
+
+  Future<MemberRangeReport> fetchMemberRangeDays(
+    int memberId, {
+    required DateTime start,
+    required DateTime end,
+  }) {
+    String fmtUnpadded(DateTime d) => '${d.year}-${d.month}-${d.day}';
+    return api.memberRangeDays(
+      memberId: memberId,
+      startDate: fmtUnpadded(start),
+      endDate: fmtUnpadded(end),
+      isMember: true,
+    );
+  }
+
+  Future<SubjectTimeSnapshot> fetchMemberDaySubjects(
+    int memberId,
+    String date,
+  ) =>
+      api.dayLogSubjects(date, memberId: memberId);
+
+  /// Groups whose join request was sent but still waits for owner approval.
+  Set<int> pendingApprovalGroupIds = {};
+
+  bool isGroupPendingApproval(int groupId) =>
+      pendingApprovalGroupIds.contains(groupId);
+
+  /// `gji` from GET /logs/group/members/v2 (ua / qs / nr).
+  Future<GroupJoinRequirements> fetchGroupJoinRequirements(int groupId) {
+    final countryId = user?.countryId ?? 0;
+    return api.fetchGroupJoinRequirements(
+        groupId, countryId > 0 ? countryId : 22);
+  }
+
+  /// Returns `true` when joined, `false` when the request waits for approval.
+  Future<bool> joinGroup(
+    int groupId, {
+    String? password,
+    String? nicknameOverride,
+    List<Map<String, String>>? groupQaList,
+    bool knownUsesApproval = false,
+  }) async {
+    final currentUser = user;
+    if (currentUser == null) {
+      throw StateError('Sign in before joining a group.');
+    }
+    if (password != null && password.isNotEmpty) {
+      await api.checkGroupPassword(groupId, password);
+    }
+    final nickname = (nicknameOverride != null &&
+            nicknameOverride.trim().isNotEmpty)
+        ? nicknameOverride.trim()
+        : currentUser.nickname;
+    final joined = await api.joinGroup(
+      groupId,
+      nickname: nickname,
+      password: password,
+      groupQaList: groupQaList,
+    );
+    List<Group> confirmed;
+    try {
+      confirmed = await api.myGroups();
+    } catch (_) {
+      throw StateError('Participation could not be verified. Refresh groups before retrying.');
+    }
+    joinedGroups = confirmed;
+    notifyListeners();
+    if (confirmed.any((group) => group.id == groupId)) {
+      pendingApprovalGroupIds.remove(groupId);
+      await loadGroups();
+      return true;
+    }
+    final awaitingApproval = knownUsesApproval ||
+        (groupQaList != null && groupQaList.isNotEmpty) ||
+        (joined != null && !joined.isMember && joined.waitingCount > 0);
+    if (awaitingApproval) {
+      pendingApprovalGroupIds = {...pendingApprovalGroupIds, groupId};
+      notifyListeners();
+      await loadGroups();
+      return false;
+    }
+    throw StateError('Participation is not confirmed. The group may require approval.');
+  }
+
+  Future<void> leaveGroup(int groupId) async {
+    await api.leaveGroup(groupId);
+    List<Group> confirmed;
+    try {
+      confirmed = await api.myGroups();
+    } catch (_) {
+      throw StateError('Group leave could not be verified. Refresh groups before retrying.');
+    }
+    joinedGroups = confirmed;
+    groupUnreadCounts = {...groupUnreadCounts}..remove(groupId);
+    notifyListeners();
+    if (confirmed.any((group) => group.id == groupId)) {
+      throw StateError('Group leave was not confirmed.');
+    }
     await loadGroups();
+  }
+
+  Future<void> nudgeGroupMember(int groupId, int userId) {
+    final currentUser = user;
+    if (currentUser == null) {
+      throw StateError('Sign in before sending a nudge.');
+    }
+    return api.nudgeMember(
+      userId: userId,
+      groupId: groupId,
+      fromNickname: currentUser.nickname,
+    );
   }
 
   Future<List<GroupMessage>> fetchGroupMessages(int groupId) =>
@@ -152,8 +657,193 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  bool get loggedIn => user != null && api.jwt != null;
+  bool get loggedIn =>
+      user != null && api.jwt != null && !onboardingInProgress;
   bool get studying => activeSubject != null;
+
+  /// 공식 YPT 비밀번호 규칙: 최소 8자 + 대문자/소문자/숫자/특수문자 중 2종 이상 포함.
+  static bool isValidYptPassword(String password) {
+    if (password.length < 8) return false;
+    var categories = 0;
+    if (RegExp(r'[A-Z]').hasMatch(password)) categories++;
+    if (RegExp(r'[a-z]').hasMatch(password)) categories++;
+    if (RegExp(r'[0-9]').hasMatch(password)) categories++;
+    if (RegExp(r'[^A-Za-z0-9]').hasMatch(password)) categories++;
+    return categories >= 2;
+  }
+
+  /// 공식 YPT 닉네임 길이 기준: UTF-8 바이트 수 (최대 60 Bytes).
+  static int utf8ByteLength(String value) => utf8.encode(value).length;
+
+  Future<void> _syncTrayLabels() async {
+    if (!desktopShell.isSupported) return;
+    await desktopShell.updateTrayLabels(
+      tooltip: AppText.text(languageCode, 'app_name'),
+      showLabel: AppText.text(languageCode, 'tray_show'),
+      quitLabel: AppText.text(languageCode, 'tray_quit'),
+    );
+  }
+
+  Future<void> _syncDesktopShell(SharedPreferences sp) async {
+    backgroundTrayEnabled = sp.getBool('background_tray_enabled') ?? true;
+    desktopNotificationsEnabled =
+        sp.getBool('desktop_notifications_enabled') ?? true;
+    if (desktopShell.isSupported) {
+      final nativeSettings = await desktopShell.getSettings();
+      launchAtStartupEnabled = nativeSettings.launchAtStartup;
+      await desktopShell.setBackgroundTray(backgroundTrayEnabled);
+      await _syncTrayLabels();
+    }
+  }
+
+  Future<void> setBackgroundTrayEnabled(bool enabled) async {
+    backgroundTrayEnabled = enabled;
+    notifyListeners();
+    await desktopShell.setBackgroundTray(enabled);
+    final sp = await SharedPreferences.getInstance();
+    await sp.setBool('background_tray_enabled', enabled);
+  }
+
+  Future<void> setLaunchAtStartupEnabled(bool enabled) async {
+    final applied = await desktopShell.setLaunchAtStartup(enabled);
+    launchAtStartupEnabled = desktopShell.isSupported ? applied : enabled;
+    notifyListeners();
+  }
+
+  Future<void> setDesktopNotificationsEnabled(bool enabled) async {
+    desktopNotificationsEnabled = enabled;
+    notifyListeners();
+    final sp = await SharedPreferences.getInstance();
+    await sp.setBool('desktop_notifications_enabled', enabled);
+  }
+
+  Future<void> sendPasswordResetCode(String email) =>
+      api.sendPasswordResetCode(email.trim(), language: 'en');
+
+  Future<void> resetPasswordAndLogin({
+    required String email,
+    required String password,
+    required String code,
+  }) async {
+    final res = await api.resetPassword(
+      email: email.trim(),
+      password: password,
+      code: code.trim(),
+    );
+    switch (res) {
+      case SignInOk(:final data):
+        _authEpoch++;
+        onboardingInProgress = false;
+        user = data;
+        errorText = null;
+        final sp = await SharedPreferences.getInstance();
+        await sp.setString('jwt', data.jwt!);
+        try {
+          user = await api.reloadInfo();
+        } catch (_) {}
+        await _restorePendingStop();
+        await _refreshSubjectTimesQuietly();
+        _startBadgePolling();
+        unawaited(refreshGroupChatBadges());
+        unawaited(refreshNotifications(allowDesktopAlert: false));
+        notifyListeners();
+      case SignInError(:final code):
+        throw YptApiException(code);
+    }
+  }
+
+  /// GET /user/unregister — permanently deletes the account, then logs out.
+  Future<void> deleteAccount() async {
+    if (studying) await stopTimer();
+    await api.unregisterAccount();
+    _clearTimer();
+    stopPending = false;
+    timerLoading = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final pendingKey = _pendingStopKey;
+      final activeKey = _activeSessionKey;
+      if (pendingKey != null) await prefs.remove(pendingKey);
+      if (activeKey != null) await prefs.remove(activeKey);
+    } catch (_) {}
+    await logout();
+  }
+
+  Future<void> sendSignupCode(String email) =>
+      api.sendSignupCode(email.trim(), language: 'en');
+
+  Future<void> verifySignupCode(String email, String code) =>
+      api.verifySignupCode(email.trim(), code.trim());
+
+  Future<void> beginEmailAccountSignup({
+    required String email,
+    required String password,
+    required String code,
+  }) async {
+    final res = await api.createEmailAccount(
+      email: email.trim(),
+      password: password,
+      code: code.trim(),
+      language: 'en',
+    );
+    switch (res) {
+      case SignInOk(:final data):
+        _authEpoch++;
+        onboardingInProgress = true;
+        user = data;
+        final sp = await SharedPreferences.getInstance();
+        await sp.setString('jwt', data.jwt!);
+        notifyListeners();
+      case SignInError(:final code):
+        throw YptApiException(code);
+    }
+  }
+
+  Future<void> submitSignupNickname(String nickname) async {
+    final trimmed = nickname.trim();
+    await api.changeNickname(trimmed);
+    if (user != null) {
+      user = UserData(
+        jwt: user!.jwt,
+        nickname: trimmed,
+        category: user!.category,
+        email: user!.email,
+        subjects: user!.subjects,
+        dayLog: user!.dayLog,
+        categoryId: user!.categoryId,
+        countryId: user!.countryId,
+      );
+      notifyListeners();
+    }
+  }
+
+  Future<List<CountryOption>> fetchSignupCountries() => api.fetchCountries();
+
+  Future<List<CategoryOption>> fetchSignupCategories(int countryId) async {
+    try {
+      final list = await api.fetchCategoriesByCountry(countryId);
+      if (list.isNotEmpty) return list;
+    } catch (_) {
+      if (countryId != 22) rethrow;
+    }
+    if (countryId == 22) {
+      return CategoryOption.verifiedTurkeyDefaults;
+    }
+    return const [];
+  }
+
+  Future<void> completeSignupCategory(int categoryId) async {
+    await api.selectCategoryByCountry(categoryId);
+    try {
+      user = await api.reloadInfo();
+    } catch (_) {}
+    onboardingInProgress = false;
+    await _refreshSubjectTimesQuietly();
+    _startBadgePolling();
+    unawaited(refreshGroupChatBadges());
+    unawaited(refreshNotifications(allowDesktopAlert: false));
+    notifyListeners();
+  }
 
   int subjectStudyMs(Subject subject) {
     // 과목별 오늘 시간은 ls에 title로만 와서 byTitle에 있음. byId는 0 기본값이라
@@ -164,11 +854,15 @@ class AppState extends ChangeNotifier {
     return best > 0 ? best : subject.studyMs;
   }
 
-  static String todayStr() {
-    final d = DateTime.now();
+  static String _formatDate(DateTime d) {
     String two(int n) => n.toString().padLeft(2, '0');
     return '${d.year}-${two(d.month)}-${two(d.day)}';
   }
+
+  static String todayStr() => _formatDate(DateTime.now());
+
+  static String _yesterdayStr() =>
+      _formatDate(DateTime.now().subtract(const Duration(days: 1)));
 
   String _currentLogDate() {
     final date = user?.dayLog?.date.trim();
@@ -177,14 +871,24 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> loadStats() async {
-    if (user == null) return;
+    final currentUser = user;
+    final epoch = _authEpoch;
+    if (currentUser == null) return;
     statsLoading = true;
     statsErrorText = null;
     ranks = [];
     _rankPage = 0;
+    _activeRankDate = null;
     rankHasMore = false;
     rankLoadingMore = false;
     notifyListeners();
+    // Refresh profile/dayLog date quietly if needed, or keep current user dayLog date.
+    try {
+      final refreshed = await api.reloadInfo();
+      if (user != null && epoch == _authEpoch) {
+        user = refreshed;
+      }
+    } catch (_) {}
     // 각각 독립 실행 — 하나 실패해도 나머지는 로드 (랭킹이 과목시간 실패에 막히지 않게)
     try {
       await refreshSubjectTimes();
@@ -195,8 +899,23 @@ class AppState extends ChangeNotifier {
       statsErrorText = 'Could not load rank: ${_readableError(e)}';
     }
     try {
-      final firstPage = await api.categoryRanks(0, user!.countryId,
-          date: todayStr(), type: 'day', page: 1, groupId: 0, isCam: false);
+      var targetDate = _currentLogDate();
+      var firstPage = await api.categoryRanks(0, user!.countryId,
+          date: targetDate, type: 'day', page: 1, groupId: 0, isCam: false);
+      if (firstPage.isEmpty && targetDate == todayStr()) {
+        final fallbackDate = _yesterdayStr();
+        final fallbackPage = await api.categoryRanks(0, user!.countryId,
+            date: fallbackDate,
+            type: 'day',
+            page: 1,
+            groupId: 0,
+            isCam: false);
+        if (fallbackPage.isNotEmpty) {
+          targetDate = fallbackDate;
+          firstPage = fallbackPage;
+        }
+      }
+      _activeRankDate = targetDate;
       ranks = firstPage;
       _rankPage = 1;
       rankHasMore = firstPage.length >= _rankPageSize;
@@ -214,7 +933,7 @@ class AppState extends ChangeNotifier {
     try {
       final nextPage = _rankPage + 1;
       final page = await api.categoryRanks(0, user!.countryId,
-          date: todayStr(),
+          date: _activeRankDate ?? _currentLogDate(),
           type: 'day',
           page: nextPage,
           groupId: 0,
@@ -238,6 +957,7 @@ class AppState extends ChangeNotifier {
   Future<void> tryAutoLogin() async {
     final sp = await SharedPreferences.getInstance();
     languageCode = sp.getString('language_code') ?? 'en';
+    unawaited(_syncDesktopShell(sp));
     notifyListeners();
     final t = sp.getString('jwt');
     if (t == null || t.isEmpty) return;
@@ -245,8 +965,14 @@ class AppState extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
+      _authEpoch++;
+      onboardingInProgress = false;
       user = await api.reloadInfo();
+      await _restorePendingStop();
       await _refreshSubjectTimesQuietly(); // 과목별 오늘 시간
+      _startBadgePolling();
+      unawaited(refreshGroupChatBadges());
+      unawaited(refreshNotifications());
     } catch (_) {
       api.jwt = null; // 만료/오류
       user = null;
@@ -262,6 +988,7 @@ class AppState extends ChangeNotifier {
     }
     languageCode = code;
     notifyListeners();
+    unawaited(_syncTrayLabels());
     final sp = await SharedPreferences.getInstance();
     await sp.setString('language_code', code);
   }
@@ -274,10 +1001,16 @@ class AppState extends ChangeNotifier {
       final res = await api.signIn(email, password);
       switch (res) {
         case SignInOk(:final data):
+          _authEpoch++;
+          onboardingInProgress = false;
           user = data;
           final sp = await SharedPreferences.getInstance();
           await sp.setString('jwt', data.jwt!);
+          await _restorePendingStop();
           await _refreshSubjectTimesQuietly(); // 과목별 오늘 시간
+          _startBadgePolling();
+          unawaited(refreshGroupChatBadges());
+          unawaited(refreshNotifications());
           loading = false;
           notifyListeners();
           return true;
@@ -304,6 +1037,7 @@ class AppState extends ChangeNotifier {
       final res = await api.socialSignIn(cred);
       switch (res) {
         case SignInOk(:final data):
+          _authEpoch++;
           user = data;
           final sp = await SharedPreferences.getInstance();
           await sp.setString('jwt', data.jwt!);
@@ -311,7 +1045,10 @@ class AppState extends ChangeNotifier {
           try {
             user = await api.reloadInfo();
           } catch (_) {}
+          await _restorePendingStop();
           await _refreshSubjectTimesQuietly();
+          _startBadgePolling();
+          unawaited(refreshGroupChatBadges());
           loading = false;
           notifyListeners();
           return true;
@@ -331,41 +1068,89 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> logout() async {
-    await stopTimer(silent: true);
+    await stopTimer();
+    if (studying || timerLoading) return;
     final sp = await SharedPreferences.getInstance();
     await sp.remove('jwt');
+    _authEpoch++;
+    onboardingInProgress = false;
     api.jwt = null;
     user = null;
+    notifications = [];
+    seenNotificationIds = {};
+    _alertedNotificationIds.clear();
+    _notifiedUnreadByGroup = {};
+    _loadedAlertStateUserId = null;
+    notificationsLoading = false;
+    notificationsError = null;
     subjectTimesById = {};
     subjectTimes = {};
     myRank = null;
     ranks = [];
     _rankPage = 0;
+    _activeRankDate = null;
     rankHasMore = false;
     rankLoadingMore = false;
     groups = [];
-    activeGroups = [];
     joinedGroups = [];
+    searchResults = [];
+    groupsLoading = false;
+    groupsLoadingMore = false;
+    groupsHasMore = false;
+    _browsePage = 1;
+    groupsLoadMoreError = null;
+    searchLoading = false;
+    searchLoadingMore = false;
+    searchHasMore = false;
+    _searchPage = 1;
+    activeSearchQuery = '';
+    _searchRequestSeq++;
+    searchErrorText = null;
+    searchLoadMoreError = null;
+    groupUnreadCounts = {};
+    pendingApprovalGroupIds = {};
+    _badgePoller?.cancel();
+    _badgePoller = null;
     errorText = null;
     timerErrorText = null;
+    stopPhase = StopPhase.idle;
+    lastStopLocalMs = null;
+    lastStopServerMs = null;
+    stopTimedOut = false;
+    stopPending = false;
     statsErrorText = null;
-    groupsErrorText = null;
+    groupSectionErrors = {};
     notifyListeners();
   }
 
   Future<void> startTimer(Subject s) async {
-    if (timerLoading) return;
+    if (timerLoading || stopPending) return;
     if (studying) await stopTimer();
     if (studying) return;
     final startedAtMs = DateTime.now().millisecondsSinceEpoch;
     timerLoading = true;
     timerErrorText = null;
+    stopPhase = StopPhase.idle;
+    lastStopLocalMs = null;
+    lastStopServerMs = null;
+    stopTimedOut = false;
     notifyListeners();
     try {
       await api.studyStart(s.title, taskId: null);
       activeSubject = s;
       _startedAtMs = startedAtMs;
       _startTicker();
+      final activeKey = _activeSessionKey;
+      if (activeKey != null) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setStringList(activeKey, [
+            '$startedAtMs',
+            '${s.id}',
+            _currentLogDate(),
+          ]);
+        } catch (_) {}
+      }
     } catch (e) {
       timerErrorText = 'Could not start timer: ${_readableError(e)}';
     }
@@ -373,34 +1158,215 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> stopTimer({bool silent = false}) async {
-    if (timerLoading && !silent) return;
+  bool stopPending = false;
+
+  String? get _pendingStopKey {
+    final id = api.currentUserId;
+    return id != null && id > 0 ? 'pending_study_stop_$id' : null;
+  }
+
+  String? get _activeSessionKey {
+    final id = api.currentUserId;
+    return id != null && id > 0 ? 'active_study_session_$id' : null;
+  }
+
+  Future<void> _restorePendingStop() async {
+    final key = _pendingStopKey;
+    if (key == null || user == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final record = prefs.getStringList(key);
+    if (record != null && record.length >= 3) {
+      final started = int.tryParse(record[0]);
+      final subjectId = int.tryParse(record[1]);
+      final duration = int.tryParse(record[2]);
+      if (started != null &&
+          subjectId != null &&
+          duration != null &&
+          duration >= 0) {
+        for (final subject in user!.subjects) {
+          if (subject.id == subjectId) {
+            activeSubject = subject;
+            _startedAtMs = started;
+            elapsed = Duration(milliseconds: duration);
+            stopPending = true;
+            stopPhase = StopPhase.unconfirmed;
+            timerErrorText = 'Saving could not be confirmed.';
+            return;
+          }
+        }
+      }
+      await prefs.remove(key);
+    }
+
+    final activeKey = _activeSessionKey;
+    if (activeKey == null) return;
+    final activeRecord = prefs.getStringList(activeKey);
+    if (activeRecord == null || activeRecord.length < 3) return;
+    final started = int.tryParse(activeRecord[0]);
+    final subjectId = int.tryParse(activeRecord[1]);
+    final logDate = activeRecord[2];
+    if (started == null ||
+        subjectId == null ||
+        logDate != _currentLogDate()) {
+      await prefs.remove(activeKey);
+      return;
+    }
+    for (final subject in user!.subjects) {
+      if (subject.id == subjectId) {
+        activeSubject = subject;
+        _startedAtMs = started;
+        _startTicker();
+        return;
+      }
+    }
+    await prefs.remove(activeKey);
+  }
+
+  Future<void> checkServerAndClearPendingStop() async {
+    if (timerLoading) return;
+    timerLoading = true;
+    timerErrorText = null;
+    notifyListeners();
+    try {
+      if (api.jwt != null) {
+        user = await api.reloadInfo();
+        await _refreshSubjectTimesQuietly();
+      }
+    } catch (e) {
+      timerErrorText = _readableError(e);
+      timerLoading = false;
+      notifyListeners();
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final key = _pendingStopKey;
+    if (key != null) await prefs.remove(key);
+    final activeKey = _activeSessionKey;
+    if (activeKey != null) await prefs.remove(activeKey);
+    _clearTimer();
+    stopPending = false;
+    stopTimedOut = false;
+    stopPhase = StopPhase.idle;
+    timerLoading = false;
+    notifyListeners();
+  }
+
+  Future<void> stopTimer() async {
+    if (timerLoading) return;
     final previousSubject = activeSubject;
     final started = _startedAtMs;
     if (previousSubject == null || started == null) {
       _clearTimer();
-      return;
-    }
-    _clearTimer();
-    if (silent) {
+      stopPending = false;
+      stopPhase = StopPhase.idle;
       notifyListeners();
       return;
     }
+    // Freeze the display immediately while preserving the original start time.
+    _syncElapsedIfRunning();
+    _ticker?.cancel();
+    _ticker = null;
+    stopPending = true;
     timerLoading = true;
+    stopPhase = StopPhase.savingLocal;
     timerErrorText = null;
-    notifyListeners(); // 멈추는 즉시 UI 갱신 (네트워크 기다리지 않음)
-    try {
-      await api.studyStop(started);
-      user = await api.reloadInfo(); // 오늘 총시간 갱신
-      await _refreshSubjectTimesQuietly(); // 과목별 시간 갱신
-    } catch (e) {
-      activeSubject = previousSubject;
-      _startedAtMs = started;
-      _startTicker();
-      timerErrorText = 'Could not stop timer: ${_readableError(e)}';
-    }
-    timerLoading = false;
+    stopTimedOut = false;
+    lastStopLocalMs = null;
+    lastStopServerMs = null;
     notifyListeners();
+    final localClock = Stopwatch()..start();
+    final requestClock = Stopwatch();
+    DayLog? stopDayLog;
+    try {
+      final key = _pendingStopKey;
+      if (key != null) {
+        final prefs = await SharedPreferences.getInstance();
+        final stored = await prefs.setStringList(key, [
+          '$started',
+          '${previousSubject.id}',
+          '${elapsed.inMilliseconds}',
+          _currentLogDate(),
+          '$todayStudyMs',
+        ]);
+        if (!stored) throw StateError('Could not keep the session locally.');
+        final activeKey = _activeSessionKey;
+        if (activeKey != null) await prefs.remove(activeKey);
+      }
+      localClock.stop();
+      lastStopLocalMs = localClock.elapsedMilliseconds;
+      stopPhase = StopPhase.waitingServer;
+      notifyListeners();
+      requestClock.start();
+      stopDayLog = await api.studyStop(started);
+      requestClock.stop();
+      lastStopServerMs = requestClock.elapsedMilliseconds;
+    } catch (e) {
+      localClock.stop();
+      requestClock.stop();
+      lastStopLocalMs ??= localClock.elapsedMilliseconds;
+      if (requestClock.elapsedMilliseconds > 0 ||
+          stopPhase == StopPhase.waitingServer) {
+        lastStopServerMs = requestClock.elapsedMilliseconds;
+      }
+      stopTimedOut = e is TimeoutException ||
+          e.toString().startsWith('TimeoutException');
+      stopPhase = StopPhase.unconfirmed;
+      timerErrorText = _readableError(e);
+      timerLoading = false;
+      notifyListeners();
+      return;
+    } finally {
+      localClock.stop();
+      requestClock.stop();
+      if (kDebugMode) {
+        debugPrint('Stop local storage: ${localClock.elapsedMilliseconds} ms; '
+            'request: ${requestClock.elapsedMilliseconds} ms');
+      }
+    }
+    // A refresh failure must never turn a confirmed stop into a retry.
+    final key = _pendingStopKey;
+    final activeKey = _activeSessionKey;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (key != null) await prefs.remove(key);
+      if (activeKey != null) await prefs.remove(activeKey);
+    } catch (_) {
+      if (kDebugMode) debugPrint('Could not remove the local pending session.');
+    }
+    if (stopDayLog != null && user != null) {
+      user = user!.withDayLog(stopDayLog);
+      if (stopDayLog.subjectTimes.byId.isNotEmpty ||
+          stopDayLog.subjectTimes.byTitle.isNotEmpty) {
+        final merged = _mergedSubjectTimes(stopDayLog.subjectTimes);
+        subjectTimesById = merged.byId;
+        subjectTimes = merged.byTitle;
+      }
+    }
+    _clearTimer();
+    stopPending = false;
+    stopTimedOut = false;
+    timerLoading = false;
+    stopPhase = StopPhase.refreshingTotals;
+    notifyListeners();
+    final epoch = _authEpoch;
+    try {
+      final refreshed = await api.reloadInfo();
+      if (user == null || epoch != _authEpoch) return;
+      user = refreshed;
+      await _refreshSubjectTimesQuietly();
+      stopPhase = StopPhase.confirmed;
+      notifyListeners();
+    } catch (e) {
+      if (user != null && epoch == _authEpoch) {
+        stopPhase = StopPhase.confirmedRefreshFailed;
+        timerErrorText = 'Saved, but refresh failed: ${_readableError(e)}';
+        notifyListeners();
+      }
+    }
+  }
+
+  void _syncElapsedIfRunning() {
+    if (!stopPending) _syncElapsed();
   }
 
   void _startTicker() {
@@ -481,6 +1447,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _ticker?.cancel();
+    _badgePoller?.cancel();
     api.close();
     super.dispose();
   }

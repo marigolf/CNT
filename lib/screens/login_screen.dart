@@ -1,11 +1,11 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../app_text.dart';
-import '../social_auth.dart';
 import '../main.dart' show kBrand;
+import 'forgot_password_screen.dart';
 import 'language_settings.dart';
+import 'signup_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -27,7 +27,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
-    final text = (String key) => AppText.text(st.languageCode, key);
+    String text(String key) => AppText.text(st.languageCode, key);
     return Scaffold(
       appBar: AppBar(actions: const [LanguageSettingsButton()]),
       body: Center(
@@ -38,7 +38,6 @@ class _LoginScreenState extends State<LoginScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // 로고 배지
                 Center(
                   child: Container(
                     width: 84,
@@ -63,16 +62,12 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 24),
                 const Center(
-                  child: Text('YPT',
+                  child: Text('CNT',
                       style: TextStyle(
                           fontSize: 36,
                           fontWeight: FontWeight.bold,
                           letterSpacing: 2)),
                 ),
-                const SizedBox(height: 2),
-                Center(
-                    child: Text(text('app_name'),
-                        style: TextStyle(color: Colors.grey[500]))),
                 const SizedBox(height: 36),
                 TextField(
                   controller: _email,
@@ -89,15 +84,31 @@ class _LoginScreenState extends State<LoginScreen> {
                       labelText: text('password'),
                       prefixIcon: const Icon(Icons.lock_outline)),
                 ),
-                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: st.loading
+                        ? null
+                        : () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => ForgotPasswordScreen(
+                                  initialEmail: _email.text.trim(),
+                                ),
+                              ),
+                            ),
+                    child: Text(
+                      text('forgot_password'),
+                      style: TextStyle(color: Colors.grey[400], fontSize: 12.5),
+                    ),
+                  ),
+                ),
                 if (st.errorText != null)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.only(bottom: 8),
                     child: Text(st.errorText!,
                         style: const TextStyle(
                             color: Colors.redAccent, fontSize: 13)),
                   ),
-                const SizedBox(height: 12),
                 FilledButton(
                   onPressed: st.loading ? null : () => _submit(st),
                   style: FilledButton.styleFrom(
@@ -113,50 +124,40 @@ class _LoginScreenState extends State<LoginScreen> {
                           child: CircularProgressIndicator(
                               strokeWidth: 2, color: Colors.white))
                       : Text(text('sign_in'),
-                          style: TextStyle(
+                          style: const TextStyle(
                               color: Colors.white,
                               fontSize: 16,
                               fontWeight: FontWeight.bold)),
                 ),
-                const SizedBox(height: 18),
-                // 구분선 "or"
-                Row(children: [
-                  Expanded(child: Divider(color: Colors.grey[800])),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Text(text('or'),
-                        style:
-                            TextStyle(color: Colors.grey[600], fontSize: 12)),
-                  ),
-                  Expanded(child: Divider(color: Colors.grey[800])),
-                ]),
-                const SizedBox(height: 16),
-                // 소셜 로그인 (실제 앱과 동일한 공급자/엔드포인트)
-                _SocialButton(
-                  label: text('kakao_login'),
-                  bg: const Color(0xFFFEE500),
-                  fg: const Color(0xFF191600),
-                  icon: Icons.chat_bubble,
-                  enabled: !kIsWeb && !st.loading,
-                  onTap: () => st.socialLogin(SocialProvider.kakao),
-                ),
                 const SizedBox(height: 10),
-                _SocialButton(
-                  label: text('naver_login'),
-                  bg: const Color(0xFF03C75A),
-                  fg: Colors.white,
-                  icon: Icons.navigation,
-                  enabled: !kIsWeb && !st.loading,
-                  onTap: () => st.socialLogin(SocialProvider.naver),
+                OutlinedButton(
+                  onPressed: st.loading
+                      ? null
+                      : () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const SignupScreen(),
+                            ),
+                          ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: kBrand,
+                    side: BorderSide(color: kBrand.withValues(alpha: 0.6)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Text(
+                    text('create_account'),
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 24),
                 Center(
                   child: Text(
-                      kIsWeb
-                          ? text('social_desktop_only')
-                          : text('real_account'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.grey[600], fontSize: 12)),
+                    text('third_party_disclaimer'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                  ),
                 ),
               ],
             ),
@@ -169,41 +170,5 @@ class _LoginScreenState extends State<LoginScreen> {
   void _submit(AppState st) {
     if (_email.text.isEmpty || _pw.text.isEmpty) return;
     st.login(_email.text.trim(), _pw.text);
-  }
-}
-
-/// 공급자별 색을 가진 소셜 로그인 버튼.
-class _SocialButton extends StatelessWidget {
-  final String label;
-  final Color bg;
-  final Color fg;
-  final IconData icon;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  const _SocialButton({
-    required this.label,
-    required this.bg,
-    required this.fg,
-    required this.icon,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return FilledButton.icon(
-      onPressed: enabled ? onTap : null,
-      icon: Icon(icon, size: 18, color: fg),
-      label: Text(label,
-          style:
-              TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
-      style: FilledButton.styleFrom(
-        backgroundColor: bg,
-        disabledBackgroundColor: bg.withValues(alpha: 0.4),
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    );
   }
 }

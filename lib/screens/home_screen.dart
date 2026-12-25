@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../app_text.dart';
 import 'language_settings.dart';
+import 'notifications_sheet.dart';
 import 'timer_view.dart';
 import 'stats_view.dart';
 import 'groups_view.dart';
@@ -17,6 +18,26 @@ class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final st = context.read<AppState>();
+      st.desktopShell.onNotificationClicked = () {
+        if (!mounted) return;
+        if (st.totalUnreadGroupMessages > 0 && st.unreadNotificationCount == 0) {
+          setState(() => _tab = 2);
+          if (!st.groupsLoading && st.groups.isEmpty) {
+            st.loadGroups();
+          }
+        } else {
+          showNotificationsAndBackgroundDialog(context);
+        }
+      };
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
     final text = (String key) => AppText.text(st.languageCode, key);
@@ -26,11 +47,19 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'YPT · ${user.nickname}',
+          'CNT · ${user.nickname}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          IconButton(
+            tooltip: text('notifications'),
+            onPressed: () => showNotificationsAndBackgroundDialog(context),
+            icon: _BadgedGroupIcon(
+              icon: const Icon(Icons.notifications_outlined),
+              showDot: st.unreadNotificationCount > 0,
+            ),
+          ),
           const LanguageSettingsButton(),
           Padding(
             padding: const EdgeInsets.only(right: 6),
@@ -49,7 +78,12 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
+        onDestinationSelected: (i) {
+          setState(() => _tab = i);
+          if (i == 2 && !st.groupsLoading && st.groups.isEmpty) {
+            st.loadGroups();
+          }
+        },
         destinations: [
           NavigationDestination(
               icon: Icon(Icons.timer_outlined),
@@ -60,8 +94,14 @@ class _HomeScreenState extends State<HomeScreen> {
               selectedIcon: Icon(Icons.bar_chart),
               label: text('stats')),
           NavigationDestination(
-              icon: Icon(Icons.groups_outlined),
-              selectedIcon: Icon(Icons.groups),
+              icon: _BadgedGroupIcon(
+                icon: const Icon(Icons.groups_outlined),
+                showDot: st.totalUnreadGroupMessages > 0,
+              ),
+              selectedIcon: _BadgedGroupIcon(
+                icon: const Icon(Icons.groups),
+                showDot: st.totalUnreadGroupMessages > 0,
+              ),
               label: text('groups')),
         ],
       ),
@@ -98,6 +138,35 @@ class _CategoryPill extends StatelessWidget {
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
         ),
       ),
+    );
+  }
+}
+
+class _BadgedGroupIcon extends StatelessWidget {
+  final Widget icon;
+  final bool showDot;
+  const _BadgedGroupIcon({required this.icon, required this.showDot});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!showDot) return icon;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        icon,
+        Positioned(
+          right: -3,
+          top: -2,
+          child: Container(
+            width: 8,
+            height: 8,
+            decoration: const BoxDecoration(
+              color: Colors.redAccent,
+              shape: BoxShape.circle,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

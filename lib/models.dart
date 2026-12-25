@@ -264,6 +264,17 @@ class UserData {
     this.countryId = 0,
   });
 
+  UserData withDayLog(DayLog? nextDayLog) => UserData(
+        jwt: jwt,
+        nickname: nickname,
+        category: category,
+        email: email,
+        subjects: subjects,
+        dayLog: nextDayLog,
+        categoryId: categoryId,
+        countryId: countryId,
+      );
+
   factory UserData.fromJson(Map<String, dynamic> j) {
     final ssList = j['ss'] is List ? j['ss'] as List : const [];
     final subjects = ssList
@@ -320,6 +331,7 @@ class RankMember {
     int sm = 0;
     if (dl != null) sm = intValue(dl['sm']);
     if (sm <= 0) sm = intValue(j['sd']);
+    if (sm < 0) sm = 0;
     return RankMember(
       nickname: stringValue(j['n']),
       userId: intValue(j['ud']),
@@ -333,14 +345,18 @@ class RankMember {
   }
 }
 
-/// 스터디 그룹 (/group/list-new-2, /group/groups/v2 의 gs 항목)
+/// 스터디 그룹 (/group/list-new-2, /group/groups/v2, /group/list/search-2 의 gs 항목)
 class Group {
   final int id; // id (멤버 API가 쓰는 groupID. gd는 별개 id이므로 쓰지 않음)
   final String title; // t
   final String category; // c
   final String owner; // on (방장 닉네임)
   final String slogan; // sn
-  final int memberCount; // mc
+  final int memberCount; // mc (정원)
+  final int? joinedCount; // jc (현재 참여 인원)
+  final bool hasPassword; // hp (비밀번호 여부)
+  final bool isMember; // im
+  final int waitingCount; // wc (승인 대기 인원)
 
   Group({
     required this.id,
@@ -349,6 +365,10 @@ class Group {
     required this.owner,
     required this.slogan,
     required this.memberCount,
+    this.joinedCount,
+    this.hasPassword = false,
+    this.isMember = false,
+    this.waitingCount = 0,
   });
 
   factory Group.fromJson(Map<String, dynamic> j) => Group(
@@ -358,25 +378,275 @@ class Group {
         owner: stringValue(j['on']),
         slogan: stringValue(j['sn']),
         memberCount: intValue(j['mc']),
+        joinedCount: intOrNull(j['jc']),
+        hasPassword: boolValue(j['hp']),
+        isMember: boolValue(j['im']),
+        waitingCount: intValue(j['wc']),
       );
+}
+
+/// 그룹 가입 요구사항 (/logs/group/members/v2 의 gji 객체)
+class GroupJoinRequirements {
+  final bool usesApproval; // ua
+  final List<String> questions; // qs (원문 키 보존 — groupQaList 전송 시 키로 사용)
+  final String nicknameRule; // nr
+
+  const GroupJoinRequirements({
+    this.usesApproval = false,
+    this.questions = const [],
+    this.nicknameRule = '',
+  });
+
+  bool get hasRequirements =>
+      usesApproval || questions.isNotEmpty || nicknameRule.trim().isNotEmpty;
+
+  factory GroupJoinRequirements.fromJson(Map<String, dynamic> j) {
+    final rawQs = j['qs'];
+    final questions = rawQs is List
+        ? rawQs
+            .map((e) => e?.toString() ?? '')
+            .where((s) => s.trim().isNotEmpty)
+            .toList()
+        : const <String>[];
+    return GroupJoinRequirements(
+      usesApproval: boolValue(j['ua']),
+      questions: questions,
+      nicknameRule: stringValue(j['nr']),
+    );
+  }
+}
+
+/// 그룹 가입 사전 정보 (/group/search-info/v2)
+class GroupSearchInfo {
+  final String notice; // nt
+  final bool usesApplication; // ua (신청서 필요 여부)
+
+  const GroupSearchInfo({
+    this.notice = '',
+    this.usesApplication = false,
+  });
+
+  factory GroupSearchInfo.fromJson(Map<String, dynamic> j) => GroupSearchInfo(
+        notice: stringValue(j['nt']),
+        usesApplication: boolValue(j['ua']),
+      );
+}
+
+/// 사용자 알림 항목 (GET /user/notifications -> {s: true, ns: [...]})
+class UserNotification {
+  final String id;
+  final String title;
+  final String message;
+  final String createdAt;
+
+  const UserNotification({
+    required this.id,
+    this.title = '',
+    required this.message,
+    this.createdAt = '',
+  });
+
+  factory UserNotification.fromJson(Map<String, dynamic> j) {
+    final rawId = firstStringValue(j, const [
+      'id',
+      'nid',
+      'did',
+      'notification_id',
+      'notificationId',
+    ]);
+    final title = firstStringValue(j, const [
+          'tt',
+          'title',
+          'gn',
+          'groupName',
+        ]) ??
+        '';
+    var msg = firstStringValue(j, const [
+          'm',
+          'msg',
+          'message',
+          'body',
+          'content',
+          't',
+          'text',
+        ]) ??
+        '';
+    final created = firstStringValue(j, const [
+          'ca',
+          'ct',
+          'createdAt',
+          'created_at',
+          'dt',
+          'ts',
+        ]) ??
+        '';
+    if (msg.trim().isEmpty) {
+      final fallbackParts = <String>[];
+      for (final entry in j.entries) {
+        final v = entry.value;
+        if (v is String &&
+            v.trim().isNotEmpty &&
+            entry.key != 'id' &&
+            entry.key != 'ca' &&
+            entry.key != 'ct') {
+          fallbackParts.add(v.trim());
+        }
+      }
+      msg = fallbackParts.join(' · ');
+    }
+    final fallbackId = '${title}_${msg}_$created';
+    return UserNotification(
+      id: (rawId != null && rawId.isNotEmpty) ? rawId : fallbackId,
+      title: title,
+      message: msg,
+      createdAt: created,
+    );
+  }
+}
+
+/// 국가 항목 (GET picf.tgclab.com/category/countries -> {s: true, cs: [...]})
+class CountryOption {
+  final int id; // id
+  final String title; // t
+  final String code; // c
+  final String timezone; // tz
+
+  const CountryOption({
+    required this.id,
+    required this.title,
+    this.code = '',
+    this.timezone = '',
+  });
+
+  factory CountryOption.fromJson(Map<String, dynamic> j) => CountryOption(
+        id: intValue(j['id']),
+        title: stringValue(j['t']),
+        code: stringValue(j['c']),
+        timezone: stringValue(j['tz']),
+      );
+}
+
+/// 카테고리 항목 (GET picf.tgclab.com/category/category-by-country?country_id=22)
+class CategoryOption {
+  final int id; // id
+  final String title; // tt
+  final String shortTitle; // t
+  final int order; // o
+  final String section; // sc
+
+  const CategoryOption({
+    required this.id,
+    required this.title,
+    required this.shortTitle,
+    required this.order,
+    required this.section,
+  });
+
+  factory CategoryOption.fromJson(Map<String, dynamic> j) => CategoryOption(
+        id: intValue(j['id']),
+        title: stringValue(j['tt']).isNotEmpty
+            ? stringValue(j['tt'])
+            : stringValue(j['t']),
+        shortTitle: stringValue(j['t']),
+        order: intValue(j['o']),
+        section: stringValue(j['sc']),
+      );
+
+  /// HTTP Toolkit 캡처로 검증된 Türkiye (country_id=22) 기본 카테고리 목록
+  static const List<CategoryOption> verifiedTurkeyDefaults = [
+    CategoryOption(
+      id: 192,
+      title: 'İlkokul 1–4',
+      shortTitle: 'İlkokul',
+      order: 1,
+      section: 'Öğrenciler',
+    ),
+    CategoryOption(
+      id: 772,
+      title: 'Ortaokul 5–7',
+      shortTitle: 'Ortaokul',
+      order: 3,
+      section: 'Öğrenciler',
+    ),
+    CategoryOption(
+      id: 193,
+      title: 'Ortaokul 8 – LGS',
+      shortTitle: 'LGS',
+      order: 4,
+      section: 'Öğrenciler',
+    ),
+    CategoryOption(
+      id: 194,
+      title: 'Lise 9–12, mezun ve YKS',
+      shortTitle: 'YKS',
+      order: 11,
+      section: 'Öğrenciler',
+    ),
+    CategoryOption(
+      id: 195,
+      title: 'Üniversite',
+      shortTitle: 'Üniversite',
+      order: 21,
+      section: 'Üniversite',
+    ),
+    CategoryOption(
+      id: 773,
+      title: 'KPSS, ALES, DGS ve kamu sınavları',
+      shortTitle: 'KPSS',
+      order: 31,
+      section: 'Meslek & Kamu Sınavları',
+    ),
+    CategoryOption(
+      id: 774,
+      title: 'Hakimlik, savcılık ve avukatlık',
+      shortTitle: 'Hakimlik',
+      order: 32,
+      section: 'Meslek & Kamu Sınavları',
+    ),
+    CategoryOption(
+      id: 775,
+      title: 'TUS, DUS ve EUS uzmanlık sınavları',
+      shortTitle: 'TUS/DUS/EUS',
+      order: 33,
+      section: 'Meslek & Kamu Sınavları',
+    ),
+    CategoryOption(
+      id: 196,
+      title: 'Yabancı dil, YDS, YÖKDİL ve IELTS',
+      shortTitle: 'Yabancı dil',
+      order: 55,
+      section: 'Diğer',
+    ),
+    CategoryOption(
+      id: 197,
+      title: 'Diğer',
+      shortTitle: 'Diğer',
+      order: 56,
+      section: 'Diğer',
+    ),
+  ];
 }
 
 /// 그룹 멤버 (/logs/group/members/v2 의 ms 항목)
 class GroupMember {
   final int userId; // ud
+  final int groupUserId; // gd
   final String nickname; // n
   final String category; // ct
   final int studyMs; // dl.sm — saved study time for today
   final bool studying; // dl.is — timer currently running
   final DateTime? activeStudyStartedAt; // dl.st
+  final String studyDate; // dl.dt
 
   GroupMember({
     required this.userId,
+    this.groupUserId = 0,
     required this.nickname,
     required this.category,
     required this.studyMs,
     required this.studying,
     required this.activeStudyStartedAt,
+    this.studyDate = '',
   });
 
   int get currentStudyMs {
@@ -391,13 +661,96 @@ class GroupMember {
     final rawStart = dl?['st']?.toString();
     return GroupMember(
       userId: intValue(j['ud']),
+      groupUserId: intValue(j['gd']),
       nickname: stringValue(j['n']),
       category: stringValue(j['ct']),
       studyMs: intValue(dl?['sm']),
       studying: boolValue(dl?['is'] ?? j['im']),
       activeStudyStartedAt:
           rawStart == null ? null : DateTime.tryParse(rawStart)?.toLocal(),
+      studyDate: stringValue(dl?['dt'] ?? dl?['dd']),
     );
+  }
+}
+
+class MemberDialogInfo {
+  final String statusMessage; // m
+  final String joinedAt; // ja
+  final DayLog? dayLog; // dl
+
+  const MemberDialogInfo({
+    this.statusMessage = '',
+    this.joinedAt = '',
+    this.dayLog,
+  });
+
+  factory MemberDialogInfo.fromJson(Map<String, dynamic> j) => MemberDialogInfo(
+        statusMessage: stringValue(j['m']),
+        joinedAt: stringValue(j['ja']),
+        dayLog: j['dl'] is Map<String, dynamic>
+            ? DayLog.fromJson(j['dl'] as Map<String, dynamic>)
+            : null,
+      );
+}
+
+class MemberDayRecord {
+  final String date; // dt (YYYY-MM-DD)
+  final int studyMs; // sm
+  final int maxSessionMs; // mm
+  final int addedMs; // ad
+  final int restMs; // rm
+  final SubjectTimeSnapshot subjectTimes; // ls
+
+  const MemberDayRecord({
+    required this.date,
+    required this.studyMs,
+    this.maxSessionMs = 0,
+    this.addedMs = 0,
+    this.restMs = 0,
+    this.subjectTimes = const SubjectTimeSnapshot(),
+  });
+
+  factory MemberDayRecord.fromJson(Map<String, dynamic> j) => MemberDayRecord(
+        date: stringValue(j['dt']),
+        studyMs: intValue(j['sm']),
+        maxSessionMs: intValue(j['mm']),
+        addedMs: intValue(j['ad']),
+        restMs: intValue(j['rm']),
+        subjectTimes: subjectTimeSnapshotFromJson(j),
+      );
+}
+
+class MemberRangeReport {
+  final List<MemberDayRecord> days;
+  final Map<String, int> subjectTotals;
+
+  const MemberRangeReport({
+    required this.days,
+    required this.subjectTotals,
+  });
+
+  factory MemberRangeReport.fromJson(Map<String, dynamic> j) {
+    final rawDays = j['ls'] is List ? j['ls'] as List : const [];
+    final days = rawDays
+        .whereType<Map>()
+        .map((e) => MemberDayRecord.fromJson(e.cast<String, dynamic>()))
+        .where((d) => d.date.isNotEmpty)
+        .toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+
+    final subjectTotals = <String, int>{};
+    final topSubjects = subjectTimeSnapshotFromJson(j);
+    if (topSubjects.byTitle.isNotEmpty) {
+      subjectTotals.addAll(topSubjects.byTitle);
+    } else {
+      for (final day in days) {
+        for (final entry in day.subjectTimes.byTitle.entries) {
+          subjectTotals[entry.key] =
+              (subjectTotals[entry.key] ?? 0) + entry.value;
+        }
+      }
+    }
+    return MemberRangeReport(days: days, subjectTotals: subjectTotals);
   }
 }
 

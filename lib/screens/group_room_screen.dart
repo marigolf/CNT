@@ -7,6 +7,8 @@ import '../models.dart';
 import '../main.dart' show kBrand, kCard;
 import 'timer_view.dart' show fmtMs;
 import 'group_chat_screen.dart';
+import 'group_password_dialog.dart';
+import 'member_detail_screen.dart';
 
 class GroupRoomScreen extends StatefulWidget {
   final Group group;
@@ -19,6 +21,9 @@ class GroupRoomScreen extends StatefulWidget {
 class _GroupRoomScreenState extends State<GroupRoomScreen> {
   late Future<List<GroupMember>> _future;
   Timer? _liveTicker;
+  bool _joining = false;
+  bool _leaving = false;
+  int? _nudgingUserId;
 
   @override
   void initState() {
@@ -41,23 +46,141 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
     });
   }
 
+  Future<void> _join() async {
+    if (_joining) return;
+    final app = context.read<AppState>();
+    try {
+      final outcome = await joinGroupWithFlow(context, widget.group,
+          onBusy: (busy) {
+        if (mounted) setState(() => _joining = busy);
+      });
+      if (!mounted) return;
+      if (outcome == GroupJoinOutcome.joined) _reload();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              '${AppText.text(app.languageCode, 'could_not_join_group')}: $error'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _joining = false);
+    }
+  }
+
+  Future<void> _leave() async {
+    if (_leaving) return;
+    final app = context.read<AppState>();
+    String text(String key) => AppText.text(app.languageCode, key);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(text('leave_group')),
+        content: Text(text('leave_group_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(text('cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(text('leave_group')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _leaving = true);
+    try {
+      await app.leaveGroup(widget.group.id);
+      if (!mounted) return;
+      Navigator.of(context).maybePop();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${text('could_not_leave_group')}: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _leaving = false);
+    }
+  }
+
+  Future<void> _nudge(GroupMember member) async {
+    if (_nudgingUserId != null) return;
+    final app = context.read<AppState>();
+    String text(String key) => AppText.text(app.languageCode, key);
+    setState(() => _nudgingUserId = member.userId);
+    try {
+      await app.nudgeGroupMember(widget.group.id, member.userId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${text('nudge_sent')}: ${member.nickname}')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${text('could_not_nudge')}: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _nudgingUserId = null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = widget.group;
-    final language = context.watch<AppState>().languageCode;
-    final text = (String key) => AppText.text(language, key);
+    final st = context.watch<AppState>();
+    final language = st.languageCode;
+    String text(String key) => AppText.text(language, key);
+    final isJoined = st.joinedGroups.any((group) => group.id == g.id);
+    final hasUnread = isJoined && st.unreadCountForGroup(g.id) > 0;
+    final countText = g.joinedCount != null
+        ? '${g.joinedCount}/${g.memberCount}'
+        : '${g.memberCount}';
     return Scaffold(
       appBar: AppBar(
         title: Text(g.title),
         actions: [
-          if (widget.joined)
+          if (isJoined) ...[
             IconButton(
               tooltip: text('group_chat'),
-              icon: const Icon(Icons.chat_bubble_outline),
+              icon: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const Icon(Icons.chat_bubble_outline),
+                  if (hasUnread)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: Colors.redAccent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => GroupChatScreen(group: widget.group),
               )),
             ),
+            IconButton(
+              tooltip: text('leave_group'),
+              icon: _leaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.exit_to_app),
+              onPressed: _leaving ? null : _leave,
+            ),
+          ],
           IconButton(
             tooltip: text('refresh'),
             icon: const Icon(Icons.refresh),
@@ -101,12 +224,41 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
                                 color: Colors.grey[400], fontSize: 12)),
                       const SizedBox(height: 4),
                       Text(
-                          '${g.category} · ${g.memberCount} ${text('members')} · ${text('owner')} ${g.owner}',
+                          '${g.category} · $countText ${text('members')} · ${text('owner')} ${g.owner}',
                           style:
                               TextStyle(color: Colors.grey[500], fontSize: 11)),
                     ],
                   ),
                 ),
+                const SizedBox(width: 8),
+                if (isJoined)
+                  Chip(
+                    avatar: const Icon(Icons.check_circle, size: 16, color: kBrand),
+                    label: Text(text('joined_badge'),
+                        style: const TextStyle(fontSize: 12)),
+                    visualDensity: VisualDensity.compact,
+                  )
+                else if (st.isGroupPendingApproval(g.id))
+                  Chip(
+                    avatar: Icon(Icons.hourglass_top,
+                        size: 16, color: Colors.amber[300]),
+                    label: Text(text('pending_approval_badge'),
+                        style: const TextStyle(fontSize: 12)),
+                    visualDensity: VisualDensity.compact,
+                  )
+                else
+                  FilledButton(
+                    onPressed: _joining ? null : _join,
+                    style: FilledButton.styleFrom(backgroundColor: kBrand),
+                    child: _joining
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white),
+                          )
+                        : Text(text('join')),
+                  ),
               ],
             ),
           ),
@@ -161,8 +313,17 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
                   separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (_, i) {
                     final m = members[i];
+                    final canNudge = isJoined &&
+                        m.userId > 0 &&
+                        m.userId != st.currentUserId;
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              MemberDetailScreen(group: g, member: m),
+                        ),
+                      ),
                       leading: Stack(
                         children: [
                           CircleAvatar(
@@ -195,10 +356,47 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
                       subtitle: Text(m.category,
                           style:
                               TextStyle(color: Colors.grey[600], fontSize: 12)),
-                      trailing: Text(fmtMs(m.currentStudyMs),
-                          style: const TextStyle(
-                              color: Colors.grey,
-                              fontFeatures: [FontFeature.tabularFigures()])),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(fmtMs(m.currentStudyMs),
+                              style: const TextStyle(
+                                  color: Colors.grey,
+                                  fontFeatures: [FontFeature.tabularFigures()])),
+                          if (canNudge)
+                            PopupMenuButton<String>(
+                              tooltip: text('nudge'),
+                              enabled: _nudgingUserId == null,
+                              onSelected: (value) {
+                                if (value == 'details') {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          MemberDetailScreen(group: g, member: m),
+                                    ),
+                                  );
+                                } else if (value == 'nudge') {
+                                  _nudge(m);
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: 'details',
+                                  child: Text(text('member_stats_title')),
+                                ),
+                                PopupMenuItem(
+                                  value: 'nudge',
+                                  child: Text(text('nudge')),
+                                ),
+                              ],
+                            )
+                          else ...[
+                            const SizedBox(width: 4),
+                            const Icon(Icons.chevron_right,
+                                size: 18, color: Colors.grey),
+                          ],
+                        ],
+                      ),
                     );
                   },
                 );

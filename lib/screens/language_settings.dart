@@ -10,39 +10,38 @@ class LanguageSettingsButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final language = context.watch<AppState>().languageCode;
     return IconButton(
-      tooltip: AppText.text(language, 'settings'),
-      icon: const Icon(Icons.settings_outlined),
+      tooltip: AppText.text(language, 'language'),
+      icon: const Icon(Icons.language, size: 26),
       onPressed: () => showDialog<void>(
         context: context,
         builder: (dialogContext) {
           final state = context.read<AppState>();
           return AlertDialog(
-            title: Text(AppText.text(language, 'settings')),
+            title: Row(
+              children: [
+                const Icon(Icons.language),
+                const SizedBox(width: 12),
+                Text(AppText.text(language, 'language')),
+              ],
+            ),
             contentPadding: const EdgeInsets.symmetric(vertical: 8),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                    child: Text(AppText.text(language, 'language')),
-                  ),
-                ),
                 _LanguageChoice(
-                  label: AppText.text(language, 'english'),
-                  selected: state.languageCode == 'en',
-                  onTap: () => _select(dialogContext, state, 'en'),
-                ),
-                _LanguageChoice(
-                  label: AppText.text(language, 'turkish'),
+                  label: 'Türkçe',
                   selected: state.languageCode == 'tr',
                   onTap: () => _select(dialogContext, state, 'tr'),
                 ),
                 _LanguageChoice(
-                  label: AppText.text(language, 'kurmanji'),
+                  label: 'Kurdî (Kurmancî)',
                   selected: state.languageCode == 'ku',
                   onTap: () => _select(dialogContext, state, 'ku'),
+                ),
+                _LanguageChoice(
+                  label: 'English',
+                  selected: state.languageCode == 'en',
+                  onTap: () => _select(dialogContext, state, 'en'),
                 ),
               ],
             ),
@@ -71,6 +70,7 @@ class _LanguageChoice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListTile(
+        selected: selected,
         leading: selected ? const Icon(Icons.check) : const SizedBox(width: 24),
         title: Text(label),
         onTap: onTap,

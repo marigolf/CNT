@@ -33,7 +33,7 @@ class YptApp extends StatelessWidget {
     ).copyWith(surface: kBg);
 
     return MaterialApp(
-      title: 'YPT',
+      title: 'CNT',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,

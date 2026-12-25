@@ -19,7 +19,7 @@ class TimerView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
-    final text = (String key) => AppText.text(st.languageCode, key);
+    String text(String key) => AppText.text(st.languageCode, key);
     final user = st.user!;
     final baseMs = st.todayStudyMs; // 과목별 합산 (타이머+수동추가)
     final liveMs = baseMs + (st.studying ? st.elapsed.inMilliseconds : 0);
@@ -79,39 +79,96 @@ class TimerView extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         if (st.studying)
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: ringColor,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 12),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(30)),
-            ),
-            onPressed: st.timerLoading
-                ? null
-                : () => context.read<AppState>().stopTimer(),
-            icon: st.timerLoading
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
-                  )
-                : const Icon(Icons.stop_rounded),
-            label: Text(text('stop'),
-                style:
-                    TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1)),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: ringColor,
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(30)),
+                ),
+                onPressed: st.timerLoading
+                    ? null
+                    : () => context.read<AppState>().stopTimer(),
+                icon: st.timerLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.stop_rounded),
+                label: Text(
+                    text(st.timerLoading
+                        ? 'saving'
+                        : st.stopPending
+                            ? 'stop_retry'
+                            : 'stop'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, letterSpacing: 1)),
+              ),
+              if (st.stopPending && !st.timerLoading)
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.grey[300],
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 12),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(30)),
+                  ),
+                  onPressed: () async {
+                    final app = context.read<AppState>();
+                    await app.checkServerAndClearPendingStop();
+                    if (!context.mounted) return;
+                    if (!app.stopPending && app.timerErrorText == null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(text('pending_session_cleared'))),
+                      );
+                    }
+                  },
+                  child: Text(text('check_and_clear_pending')),
+                ),
+            ],
           )
         else
           const SizedBox(height: 44),
+        if (st.timerLoading && st.stopPending) ...[
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              text('saving_server_wait'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey[400], fontSize: 12),
+            ),
+          ),
+        ],
         if (st.timerErrorText != null) ...[
           const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(
-              st.timerErrorText!,
+              _formatTimerError(st, text),
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+            ),
+          ),
+        ],
+        if (!st.timerLoading &&
+            (st.lastStopLocalMs != null || st.lastStopServerMs != null)) ...[
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              _formatStopTimings(st, text),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey[500], fontSize: 11),
             ),
           ),
         ],
@@ -167,7 +224,7 @@ class _SubjectCard extends StatelessWidget {
     final st = context.watch<AppState>();
     final s = subject;
     final active = st.activeSubject?.id == s.id;
-    final disabled = st.timerLoading;
+    final disabled = st.timerLoading || (st.stopPending && !active);
     final today = st.subjectStudyMs(s);
     final liveMs = today + (active ? st.elapsed.inMilliseconds : 0);
 
@@ -265,4 +322,30 @@ class _RingPainter extends CustomPainter {
   @override
   bool shouldRepaint(_RingPainter old) =>
       old.progress != progress || old.color != color;
+}
+
+String _formatTimerError(AppState st, String Function(String) text) {
+  final raw = st.timerErrorText ?? '';
+  if (st.stopPending) {
+    final detail = st.stopTimedOut
+        ? text('stop_error_timeout')
+        : (raw.isEmpty || raw == 'Saving could not be confirmed.')
+            ? ''
+            : raw;
+    return detail.isEmpty
+        ? text('save_unconfirmed')
+        : '${text('save_unconfirmed')} ($detail)';
+  }
+  if (raw.startsWith('Saved,')) return text('saved_refresh_failed');
+  return raw;
+}
+
+String _formatStopTimings(AppState st, String Function(String) text) {
+  final parts = <String>[
+    if (st.lastStopLocalMs != null)
+      '${text('stop_timing_local')}: ${st.lastStopLocalMs} ms',
+    if (st.lastStopServerMs != null)
+      '${text('stop_timing_server')}: ${st.lastStopServerMs} ms',
+  ];
+  return parts.join(' · ');
 }

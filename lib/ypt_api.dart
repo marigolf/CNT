@@ -15,6 +15,7 @@ class YptApi {
   // (실제 앱은 Build.MODEL 과 Dart/<버전> (dart:io) 를 보낸다.)
   static const String deviceModel = 'SM-S921N'; // Galaxy S24 (흔한 한국 모델)
   static const String userAgent = 'Dart/3.11 (dart:io)';
+  static const int appVersion = 810138;
 
   final http.Client _client;
   String? jwt;
@@ -111,6 +112,185 @@ class YptApi {
     return SignInError(j['c']?.toString() ?? 'unknown');
   }
 
+  /// POST /user/v2/send-signup-code — 이메일 가입 인증코드 발송.
+  Future<void> sendSignupCode(String email, {String language = 'en'}) async {
+    final r = await _post(
+      '/user/v2/send-signup-code',
+      {
+        'email': email,
+        'language': language,
+      },
+      auth: false,
+    );
+    _ensureOk(r, 'user/v2/send-signup-code');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'send_signup_code_failed');
+    }
+  }
+
+  /// POST /user/v2/verify-code — 이메일 가입 인증코드 확인.
+  Future<void> verifySignupCode(String email, String code) async {
+    final r = await _post(
+      '/user/v2/verify-code',
+      {
+        'email': email,
+        'code': code,
+      },
+      auth: false,
+    );
+    _ensureOk(r, 'user/v2/verify-code');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'verify_code_failed');
+    }
+  }
+
+  /// POST /user/v2/create-email-account — 이메일 + 비밀번호 계정 생성. 성공 시 jwt 저장.
+  Future<SignInResult> createEmailAccount({
+    required String email,
+    required String password,
+    required String code,
+    String language = 'en',
+  }) async {
+    final r = await _post(
+      '/user/v2/create-email-account',
+      {
+        'email': email,
+        'password': password,
+        'code': code,
+        'loginProvider': 'Email',
+        'language': language,
+        'version': appVersion,
+      },
+      auth: false,
+    );
+    if (r.statusCode != 200) return SignInError('http_${r.statusCode}');
+    final j = _decodeObject(r);
+    if (j['s'] == true) {
+      final token = j['jwt']?.toString();
+      if (token == null || token.isEmpty) return SignInError('missing_jwt');
+      jwt = token;
+      return SignInOk(UserData.fromJson(j));
+    }
+    return SignInError(j['c']?.toString() ?? 'unknown');
+  }
+
+  /// POST /user/v2/send-password-reset-code — 비밀번호 재설정 인증코드 발송.
+  Future<void> sendPasswordResetCode(
+    String email, {
+    String language = 'en',
+  }) async {
+    final r = await _post(
+      '/user/v2/send-password-reset-code',
+      {
+        'email': email,
+        'language': language,
+      },
+      auth: false,
+    );
+    _ensureOk(r, 'user/v2/send-password-reset-code');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(
+          j['c']?.toString() ?? 'send_password_reset_code_failed');
+    }
+  }
+
+  /// POST /user/v2/reset-password — 인증코드로 새 비밀번호 확정. 성공 시 새 jwt 반환.
+  Future<SignInResult> resetPassword({
+    required String email,
+    required String password,
+    required String code,
+  }) async {
+    final r = await _post(
+      '/user/v2/reset-password',
+      {
+        'email': email,
+        'password': password,
+        'code': code,
+      },
+      auth: false,
+    );
+    if (r.statusCode != 200) return SignInError('http_${r.statusCode}');
+    final j = _decodeObject(r);
+    if (j['s'] == true) {
+      final token = j['jwt']?.toString();
+      if (token == null || token.isEmpty) return SignInError('missing_jwt');
+      jwt = token;
+      return SignInOk(UserData.fromJson(j));
+    }
+    return SignInError(j['c']?.toString() ?? 'unknown');
+  }
+
+  /// GET /user/unregister — 계정 영구 탈퇴 ({s: true, m: "..."}).
+  Future<void> unregisterAccount() async {
+    final r = await _get('/user/unregister');
+    _ensureOk(r, 'user/unregister');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'unregister_failed');
+    }
+  }
+
+  /// POST /user/nickname/change — 닉네임 설정/변경 (최대 60 UTF-8 바이트).
+  Future<void> changeNickname(String nickname) async {
+    final r = await _post('/user/nickname/change', {'nickname': nickname});
+    _ensureOk(r, 'user/nickname/change');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'nickname_change_failed');
+    }
+  }
+
+  /// GET picf.tgclab.com/category/countries — 국가 목록 조회.
+  Future<List<CountryOption>> fetchCountries() async {
+    final r = await _getAtHost(rankHost, '/category/countries');
+    _ensureOk(r, 'category/countries');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'countries_failed');
+    }
+    final cs = j['cs'] is List ? j['cs'] as List : const [];
+    return cs
+        .whereType<Map<String, dynamic>>()
+        .map(CountryOption.fromJson)
+        .where((c) => c.id > 0 && c.title.isNotEmpty)
+        .toList();
+  }
+
+  /// GET picf.tgclab.com/category/category-by-country?country_id= — 국가별 카테고리 목록 조회.
+  Future<List<CategoryOption>> fetchCategoriesByCountry(int countryId) async {
+    final r = await _getAtHost(
+      rankHost,
+      '/category/category-by-country',
+      queryParameters: {'country_id': '$countryId'},
+    );
+    _ensureOk(r, 'category/category-by-country');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'categories_failed');
+    }
+    final cs = j['cs'] is List ? j['cs'] as List : const [];
+    return cs
+        .whereType<Map<String, dynamic>>()
+        .map(CategoryOption.fromJson)
+        .where((c) => c.id > 0 && c.title.isNotEmpty)
+        .toList();
+  }
+
+  /// POST /category/category-by-country — 카테고리 확정 (24시간 재변경 불가).
+  Future<void> selectCategoryByCountry(int categoryId) async {
+    final r = await _post('/category/category-by-country', {
+      'category_id': categoryId,
+    });
+    _ensureOk(r, 'category/category-by-country');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'select_category_failed');
+    }
+  }
+
   /// POST /user/social/sign-up-jwt — 소셜 로그인/가입(멱등). 성공 시 jwt 저장.
   /// 실제 앱과 동일 바디: {accessToken, providerId, email, loginProvider, new, getx, version}.
   /// providerId가 신규면 가입, 기존이면 그 계정으로 로그인 (RE: spec/SOCIAL_LOGIN.md).
@@ -203,8 +383,14 @@ class YptApi {
 
   /// GET /logs/day?date= — 오늘 과목별 공부시간 (dayLog.ls).
   /// API 버전에 따라 과목 식별자가 제목 또는 id 계열 키로 내려올 수 있다.
-  Future<SubjectTimeSnapshot> dayLogSubjects(String date) async {
-    final r = await _get('/logs/day?date=$date');
+  Future<SubjectTimeSnapshot> dayLogSubjects(
+    String date, {
+    int? memberId,
+  }) async {
+    final query = memberId != null && memberId > 0
+        ? '/logs/day?date=$date&memberID=$memberId'
+        : '/logs/day?date=$date';
+    final r = await _get(query);
     _ensureOk(r, 'logs/day');
     final j = _decodeObject(r);
     final dl = j['dl'];
@@ -271,7 +457,7 @@ class YptApi {
     return out;
   }
 
-  /// GET /logs/group/members/v2 — 그룹 멤버(공부 현황). 응답 {s, ms:[...]}.
+  /// GET /logs/group/members/v2 — 그룹 멤버(공부 현황). 응답 {s, ms:[...], gji:{ua,qs,nr}}.
   Future<List<GroupMember>> groupMembers(int groupId, int countryId) async {
     final r = await _get(
         '/logs/group/members/v2?groupID=$groupId&countryID=$countryId&isLooking=true&version=810046');
@@ -284,13 +470,210 @@ class YptApi {
         .toList();
   }
 
-  /// POST /group/join/v2 — join a public group.
-  Future<void> joinGroup(int groupId) async {
-    final r = await _post('/group/join/v2', {'group_id': groupId});
+  /// GET /logs/group/members/v2 -> gji 객체 조회 (승인제 여부 ua, 동적 질문 qs, 닉네임 규칙 nr).
+  Future<GroupJoinRequirements> fetchGroupJoinRequirements(
+    int groupId,
+    int countryId,
+  ) async {
+    try {
+      final r = await _get(
+        '/logs/group/members/v2?groupID=$groupId&countryID=$countryId&isLooking=true&version=$appVersion',
+      );
+      if (r.statusCode == 200) {
+        final j = _decodeObject(r);
+        if (j['gji'] is Map) {
+          return GroupJoinRequirements.fromJson(
+            (j['gji'] as Map).cast<String, dynamic>(),
+          );
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final info = await groupSearchInfo(groupId);
+      return GroupJoinRequirements(usesApproval: info.usesApplication);
+    } catch (_) {
+      return const GroupJoinRequirements();
+    }
+  }
+
+  /// GET /logs/group/member/dialog/v3 — member daily summary + status message.
+  Future<MemberDialogInfo> groupMemberDialog({
+    required int memberId,
+    required String date,
+    required int groupUserId,
+    required int groupId,
+  }) async {
+    final r = await _get(
+      '/logs/group/member/dialog/v3?memberID=$memberId&date=$date&groupUserID=$groupUserId&groupID=$groupId&type=day&from=group',
+    );
+    _ensureOk(r, 'logs/group/member/dialog/v3');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'member_dialog_failed');
+    }
+    return MemberDialogInfo.fromJson(j);
+  }
+
+  /// POST /logs/range/days — member daily history over a date range.
+  Future<MemberRangeReport> memberRangeDays({
+    required int memberId,
+    required String startDate,
+    required String endDate,
+    bool isMember = true,
+  }) async {
+    final r = await _post('/logs/range/days', {
+      'id': memberId,
+      'isMember': isMember,
+      'startDate': startDate,
+      'endDate': endDate,
+    });
+    _ensureOk(r, 'logs/range/days');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'member_range_failed');
+    }
+    return MemberRangeReport.fromJson(j);
+  }
+
+  /// POST /group/list/search-2 — search groups by keyword.
+  Future<List<Group>> searchGroups(String query, {int page = 1}) async {
+    final r = await _post('/group/list/search-2', {
+      'search': query,
+      'page': page,
+      'p': true,
+    });
+    _ensureOk(r, 'group/list/search-2');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'group_search_failed');
+    }
+    final gs = j['gs'] is List ? j['gs'] as List : const [];
+    return gs.whereType<Map<String, dynamic>>().map(Group.fromJson).toList();
+  }
+
+  /// GET /group/groups/chat-badges — unread group chat counts.
+  Future<Map<int, int>> groupChatBadges() async {
+    final r = await _get('/group/groups/chat-badges');
+    _ensureOk(r, 'group/groups/chat-badges');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'chat_badges_failed');
+    }
+    final badges = j['badges'] is List ? j['badges'] as List : const [];
+    final counts = <int, int>{};
+    for (final item in badges.whereType<Map>()) {
+      final groupId = intValue(item['groupId']);
+      final unread = intValue(item['unreadCount']);
+      if (groupId > 0) counts[groupId] = unread;
+    }
+    return counts;
+  }
+
+  /// GET /user/notifications — user notifications list ({s: true, ns: [...]}).
+  Future<List<UserNotification>> userNotifications() async {
+    final r = await _get('/user/notifications');
+    _ensureOk(r, 'user/notifications');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'notifications_failed');
+    }
+    final ns = j['ns'] is List ? j['ns'] as List : const [];
+    return ns
+        .whereType<Map>()
+        .map((item) => UserNotification.fromJson(item.cast<String, dynamic>()))
+        .toList();
+  }
+
+  /// POST /group/check-password — verify password for a password-protected group.
+  Future<void> checkGroupPassword(int groupId, String password) async {
+    final r = await _post('/group/check-password', {
+      'id': groupId,
+      'password': password,
+    });
+    _ensureOk(r, 'group/check-password');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'invalid_group_password');
+    }
+  }
+
+  /// GET /group/search-info/v2 — check group join metadata (e.g. ua = usesApplication).
+  Future<GroupSearchInfo> groupSearchInfo(int groupId, {DateTime? date}) async {
+    final stamp = (date ?? DateTime.now()).toIso8601String();
+    final r = await _get(
+      '/group/search-info/v2?groupID=$groupId&date=${Uri.encodeQueryComponent(stamp)}',
+    );
+    _ensureOk(r, 'group/search-info/v2');
+    final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'group_search_info_failed');
+    }
+    return GroupSearchInfo.fromJson(j);
+  }
+
+  /// POST /group/join/v2 — join a public, password-protected, or approval-based group.
+  Future<Group?> joinGroup(
+    int groupId, {
+    required String nickname,
+    String? password,
+    List<Map<String, String>>? groupQaList,
+  }) async {
+    final r = await _post('/group/join/v2', {
+      'id': groupId,
+      'release': true,
+      'canCam': true,
+      'studiconID': null,
+      'nickname': nickname,
+      'p': true,
+      'profileId': 'account',
+      if (password != null && password.isNotEmpty) 'password': password,
+      if (groupQaList != null && groupQaList.isNotEmpty)
+        'groupQaList': groupQaList,
+    });
     _ensureOk(r, 'group/join/v2');
     final j = _decodeObject(r);
     if (j['s'] != true) {
       throw YptApiException(j['c']?.toString() ?? 'group_join_failed');
+    }
+    if (j['g'] is Map<String, dynamic>) {
+      return Group.fromJson(j['g'] as Map<String, dynamic>);
+    }
+    return null;
+  }
+
+  /// POST /group/leave + POST /chat/group/leave — leave a group and its chat.
+  Future<void> leaveGroup(int groupId) async {
+    final r = await _post('/group/leave', {'id': groupId});
+    _ensureOk(r, 'group/leave');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'group_leave_failed');
+    }
+    final chatResp = await _post('/chat/group/leave', {'group_id': groupId});
+    _ensureOk(chatResp, 'chat/group/leave');
+    final chatJson = _decodeObject(chatResp);
+    if (chatJson['s'] == false) {
+      throw YptApiException(
+          chatJson['c']?.toString() ?? 'chat_group_leave_failed');
+    }
+  }
+
+  /// POST /group/push/shake — nudge a group member.
+  Future<void> nudgeMember({
+    required int userId,
+    required int groupId,
+    required String fromNickname,
+  }) async {
+    final r = await _post('/group/push/shake', {
+      'user_id': userId,
+      'group_id': groupId,
+      'from': fromNickname,
+    });
+    _ensureOk(r, 'group/push/shake');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'nudge_failed');
     }
   }
 
