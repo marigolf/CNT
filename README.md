@@ -1,178 +1,78 @@
-# YPT Desktop Client
+# CNT Desktop Client
 
-Unofficial Flutter desktop client, Flutter web demo, and Next.js landing page
-for YPT / 열품타.
+**English** · [Türkçe](README.tr.md) · [Kurdî (Kurmancî)](README.ku.md)
 
-[Korean README](README_ko.md)
+**CNT** is an unofficial Flutter desktop client for **Yeolpumta (YPT)**.
 
-![YPT Desktop Client landing hero](landing/public/hero-dashboard.png)
+---
+
+## Screenshots
+
+### Study Timer
+![CNT Study Timer](docs/screenshots/timer.png)
+
+### Daily Stats & Category Ranking
+![CNT Daily Stats](docs/screenshots/stats.png)
+
+### Study Groups (Browse, Search & Create)
+![CNT Study Groups](docs/screenshots/groups.png)
+
+### Member Details & Study History
+![CNT Member Details](docs/screenshots/member_detail.png)
+
+---
+
+## Features
+
+- **Account & Authentication**
+  - Email + password sign in with local JWT auto-login (`shared_preferences`)
+  - 3-step in-app account creation (email code verification, password policy check, 60-byte nickname, grouped category selection)
+  - In-app password reset via email verification code
+  - Permanent account deletion (`GET /user/unregister`) with confirmation dialog
+- **Study Timer & Statistics**
+  - Per-subject study timer start and stop with reliable local/server stop-pending recovery
+  - Today's study time, max session, added time, per-subject breakdown, and daily category/countrywide rankings
+- **Study Groups & Member Stats**
+  - Browse, search, join, and leave groups
+  - Support for password-protected groups and approval-required groups with dynamic join questions and group nickname rules
+  - Create new groups with title validation, category, rules notice, goal hours, capacity, optional password, approval toggle, and custom join questions
+  - View member live status, daily/weekly/monthly totals, monthly day-by-day history, and send nudges (`shake`)
+- **Group Chat**
+  - Text and photo messages, message replies, emoji reactions (add/remove), message deletion, and unread red-dot badges
+- **Windows Desktop Integration**
+  - System tray background mode on minimize/close
+  - Optional launch at Windows startup
+  - Desktop toast notifications for server notifications and unread group messages
+  - Persistent local notification clearing and a unified **`(i)` Info & Settings** menu (contact email, TR/KU/EN language, background/tray settings, account deletion)
+  - Multi-language UI: **English**, **Türkçe**, **Kurdî (Kurmancî)**
+
+---
 
 ## Important Notice
 
-- This project is **unofficial** and is not affiliated with, sponsored by, or
-  endorsed by YPT, Pallo Inc., or related rights holders.
-- It is intended only for personal-account interop. It is not intended for
-  manipulating another account, automation abuse, or study-time fabrication.
-- The client talks to YPT's undocumented HTTPS API at `pi.tgclab.com`.
-  Behavior can break without warning and may conflict with service terms.
-- Email and password are used for the YPT login request. The login JWT is stored
-  locally through `shared_preferences`.
-- Also, I used Codex (GPT 5.5) for the document part, and got some advice from Claude AI on APK reverse engineering.
+- **CNT** is an **unofficial third-party client for Yeolpumta (YPT)** and is not affiliated with, sponsored by, or endorsed by Pallo Inc. or YPT rights holders.
+- It is intended solely for personal account usage and communicates with `pi.tgclab.com` and `picf.tgclab.com`. API behavior may change without notice.
+- Due to server-side technical limitations, you can send nudges to mobile users, but incoming mobile nudges rely on mobile FCM push notifications and are not delivered to desktop clients.
+- Contact: `forcnt.clone414@slmail.me` (also available in the in-app `(i)` menu).
 
-## What It Does
+---
 
-YPT Desktop Client lets you use core YPT study flows from a desktop-shaped
-interface:
+## Download (Windows)
 
-- Email login with local JWT auto-login
-- Per-subject study timer start and stop
-- Daily study time, subject totals, and category ranking
-- Joined groups, browsable groups, and group member activity
-- Group chat with text and photo messages, replies, and emoji reactions
-- Remove your reactions and delete your own messages
-- Flutter desktop build targets for Linux, Windows, and macOS
-- Flutter web build mounted under the landing page at `/demo/`
+Get the single-file Windows x64 installer (`CNT-Desktop-Setup.exe`) from [GitHub Releases](https://github.com/marigolf/CNT/releases/latest).
 
-## Download From GitHub Releases
+---
 
-Prebuilt assets for this fork are attached to its
-[latest GitHub release](https://github.com/marigolf/Ypt/releases/latest):
-
-- Windows x64: [download the ZIP](https://github.com/marigolf/Ypt/releases/latest/download/ypt-client-windows-x64.zip)
-- Linux x64: `ypt-client-linux-x64-<tag>.tar.gz` plus `.sha256`
-
-The Linux package is built on Ubuntu 22.04 for x86_64 systems with glibc 2.35 or
-newer. It is intended for Ubuntu 22.04+, Pardus 23+, and current Fedora releases.
-Extract all files and run `./run-ypt-client.sh` from the extracted folder.
-
-GTK 3 is required. Install the runtime package for your distribution:
-
-- Pardus, Debian, or Ubuntu 22.04: `sudo apt install libgtk-3-0`
-- Ubuntu 24.04: `sudo apt install libgtk-3-0t64`
-- Fedora: `sudo dnf install gtk3`
-
-The Windows and Linux desktop packages are unsigned builds.
-
-You may need libwebkit2gtk-4.1-0
-
-## Build From Source
-
-Run a Linux desktop development build:
-
-```bash
-flutter doctor
-flutter pub get
-flutter run -d linux
-```
-
-Build a Linux release locally:
-
-```bash
-flutter build linux --release
-```
-
-The Linux executable bundle is generated under:
-
-```text
-build/linux/x64/release/bundle/
-```
-
-Desktop builds should be produced on the matching host OS. For cross-platform
-release assets, use the GitHub Actions workflow described below.
-
-## Web Demo And Landing
-
-The project has two web surfaces:
-
-- `web/`: Flutter web target for the app demo
-- `landing/`: static Next.js landing page
-
-Run the landing page locally:
-
-```bash
-cd landing
-npm ci
-npm run dev
-```
-
-Build the static landing page:
-
-```bash
-cd landing
-npm run build
-```
-
-Build the Flutter web demo manually:
+## Build & Test From Source
 
 ```bash
 flutter pub get
-flutter build web --release --base-href /demo/
+flutter analyze --no-fatal-infos
+flutter test
+flutter build windows --release
 ```
 
-The GitHub Pages workflow builds both surfaces, copies `build/web/` into
-`landing/out/demo/`, and deploys `landing/out`.
-
-## GitHub Actions
-
-### Pages Deploy
-
-`.github/workflows/deploy-web.yml` runs on `main` when these areas change:
-
-- `landing/**`
-- `web/**`
-- `lib/**`
-- `pubspec.yaml`
-- `pubspec.lock`
-- the deploy workflow itself
-
-The workflow builds `landing/` as a static Next.js export, builds the Flutter
-web demo from the root `web/` target, copies `build/web/` into
-`landing/out/demo/`, and deploys `landing/out/`.
-
-For project Pages repositories, the workflow uses `/<repo>` as the Next.js base
-path and `/<repo>/demo/` as the Flutter web base href. For `*.github.io`
-repositories, it uses the domain root and `/demo/`.
-
-### Prebuilt Desktop Release Assets
-
-`.github/workflows/release-desktop.yml` is a manual `workflow_dispatch`
-workflow. Give it an existing GitHub Release tag, and it builds/uploads:
-
-- Linux x64 `.tar.gz` plus `.sha256`
-- Windows x64 `.zip` plus `.sha256`
-- macOS x64 `.zip` plus `.sha256`
-
-The workflow uses OS-specific GitHub-hosted runners. Flutter desktop does not
-support building Windows and macOS desktop apps from a Linux host just by
-installing another compiler toolchain.
-
-## Project Layout
-
-```text
-lib/                       Flutter app source
-  app_state.dart           Provider state for auth, timer, stats, groups
-  ypt_api.dart             YPT API client
-  models.dart              API response models
-  screens/                 Login, home, timer, stats, group screens
-
-linux/                     Flutter Linux desktop target
-macos/                     Flutter macOS desktop target
-windows/                   Flutter Windows desktop target
-web/                       Flutter web demo target
-landing/                   Next.js static landing page
-.github/workflows/         Pages deploy and desktop release workflows
-```
-
-## Development Checklist
-
-- Keep undocumented API behavior isolated in `lib/ypt_api.dart`.
-- Keep response parsing defensive; the API may change field names or value
-  types.
-- Run `flutter analyze` before shipping Flutter changes when the Flutter SDK is
-  available.
-- Run `npm run build` inside `landing/` before shipping landing page changes.
-- Run `flutter build web --release --base-href /demo/` before shipping web demo
-  changes.
+Windows release output is generated at `build/windows/x64/runner/Release/`, and the Inno Setup script is located at `windows/installer/ypt_client.iss`.
 
 ## License
 
