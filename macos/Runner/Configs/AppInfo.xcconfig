@@ -5,10 +5,10 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = YPT
+PRODUCT_NAME = CNT
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.deveworld.yptclient
+PRODUCT_BUNDLE_IDENTIFIER = org.cnt.desktop
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright (C) 2026 deveworld. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright (C) 2026 CNT. All rights reserved.

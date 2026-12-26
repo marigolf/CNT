@@ -66,10 +66,10 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          mkdir -p dist/ypt-client-linux-x64
-          cp -a build/linux/x64/release/bundle/. dist/ypt-client-linux-x64/
-          cat > dist/ypt-client-linux-x64/README-linux.txt <<'EOF'
-          YPT Desktop Client — Linux x64
+          mkdir -p dist/cnt-linux-x64
+          cp -a build/linux/x64/release/bundle/. dist/cnt-linux-x64/
+          cat > dist/cnt-linux-x64/README-linux.txt <<'EOF'
+          CNT Desktop Client — Linux x64
 
           This package is built on Ubuntu 22.04 and targets x86_64 Linux systems
           with glibc 2.35 or newer. It is intended for Ubuntu 22.04+, Pardus 23+,
@@ -81,24 +81,25 @@ jobs:
             Fedora: sudo dnf install gtk3
 
           Extract all files, then start the app from this folder:
-            ./run-ypt-client.sh
+            ./run-cnt.sh
 
           You can also run the ypt_client executable directly. Sign in with your own
-          YPT account. This is an unofficial, unsigned desktop build.
+          account (third-party client for Yeolpumta (YPT)). This is an unofficial,
+          unsigned desktop build.
           EOF
-          cat > dist/ypt-client-linux-x64/run-ypt-client.sh <<'EOF'
+          cat > dist/cnt-linux-x64/run-cnt.sh <<'EOF'
           #!/usr/bin/env sh
           set -eu
           app_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
           exec "$app_dir/ypt_client" "$@"
           EOF
-          chmod +x dist/ypt-client-linux-x64/run-ypt-client.sh
-          archive="ypt-client-linux-x64-${TAG}.tar.gz"
-          tar -C dist -czf "dist/${archive}" ypt-client-linux-x64
+          chmod +x dist/cnt-linux-x64/run-cnt.sh
+          archive="cnt-linux-x64-${TAG}.tar.gz"
+          tar -C dist -czf "dist/${archive}" cnt-linux-x64
           sha256sum "dist/${archive}" | sed "s#dist/##" > "dist/${archive}.sha256"
 
       - name: Upload Linux assets to the existing release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-        run: gh release upload "$TAG" dist/ypt-client-linux-x64-*.tar.gz dist/ypt-client-linux-x64-*.tar.gz.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" dist/cnt-linux-x64-*.tar.gz dist/cnt-linux-x64-*.tar.gz.sha256 --clobber --repo "$GITHUB_REPOSITORY"

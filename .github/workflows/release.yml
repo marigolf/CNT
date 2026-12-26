@@ -20,9 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest,  platform: linux,   name: ypt_client-linux-x64 }
-          - { os: windows-latest, platform: windows, name: ypt_client-windows-x64 }
-          - { os: macos-latest,   platform: macos,   name: ypt_client-macos }
+          - { os: ubuntu-latest,  platform: linux,   name: cnt-linux-x64 }
+          - { os: windows-latest, platform: windows, name: cnt-windows-x64 }
+          - { os: macos-latest,   platform: macos,   name: cnt-macos }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +82,6 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          name: YPT Desktop ${{ github.event.inputs.tag || github.ref_name }}
+          name: CNT Desktop ${{ github.event.inputs.tag || github.ref_name }}
           files: dist/*.zip
           generate_release_notes: true
