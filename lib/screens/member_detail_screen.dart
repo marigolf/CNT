@@ -78,7 +78,9 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
     });
     if (refreshMembers) {
       try {
-        final members = await app.fetchMembers(widget.group.id);
+        final isJoined = app.joinedGroups.any((g) => g.id == widget.group.id);
+        final members =
+            await app.fetchMembers(widget.group.id, isLooking: !isJoined);
         if (!mounted) return;
         for (final item in members) {
           if (item.userId == _member.userId) {
@@ -87,7 +89,7 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
           }
         }
       } catch (e) {
-        if (mounted) _loadError = e.toString();
+        if (mounted) _loadError = AppText.formatError(app.languageCode, e);
       }
     }
 
@@ -114,7 +116,7 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
         _historyReport = _report;
       }
     } catch (e) {
-      if (mounted) _loadError ??= e.toString();
+      if (mounted) _loadError ??= AppText.formatError(app.languageCode, e);
     } finally {
       if (mounted) {
         setState(() {

@@ -41,6 +41,7 @@ class AppState extends ChangeNotifier {
   bool desktopNotificationsEnabled = true;
   List<UserNotification> notifications = [];
   Set<String> seenNotificationIds = {};
+  Set<String> clearedNotificationIds = {};
   final Set<String> _alertedNotificationIds = {};
   Map<int, int> _notifiedUnreadByGroup = {};
   int? _loadedAlertStateUserId;
@@ -157,10 +158,14 @@ class AppState extends ChangeNotifier {
     if (uid == null || uid <= 0 || _loadedAlertStateUserId == uid) return;
     final sp = await SharedPreferences.getInstance();
     final storedSeen = sp.getStringList('seen_notifications_$uid') ?? const [];
+    final storedCleared =
+        sp.getStringList('cleared_notifications_$uid') ?? const [];
     seenNotificationIds = storedSeen.toSet();
+    clearedNotificationIds = storedCleared.toSet();
     _alertedNotificationIds
       ..clear()
-      ..addAll(storedSeen);
+      ..addAll(storedSeen)
+      ..addAll(storedCleared);
 
     final rawBadges = sp.getString('notified_chat_badges_$uid');
     final parsedBadges = <int, int>{};
@@ -256,6 +261,16 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> _persistClearedNotifications() async {
+    final uid = api.currentUserId;
+    if (uid == null || uid <= 0) return;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final trimmed = clearedNotificationIds.take(500).toList();
+      await sp.setStringList('cleared_notifications_$uid', trimmed);
+    } catch (_) {}
+  }
+
   Future<void> refreshNotifications({bool allowDesktopAlert = true}) async {
     final currentUser = user;
     final epoch = _authEpoch;
@@ -267,10 +282,12 @@ class AppState extends ChangeNotifier {
       await _ensureAlertStateLoaded();
       final list = await api.userNotifications();
       if (user == null || epoch != _authEpoch) return;
-      notifications = list;
+      final visible =
+          list.where((n) => !clearedNotificationIds.contains(n.id)).toList();
+      notifications = visible;
 
       final freshAlerts = <UserNotification>[];
-      for (final item in list) {
+      for (final item in visible) {
         if (!seenNotificationIds.contains(item.id) &&
             _alertedNotificationIds.add(item.id)) {
           freshAlerts.add(item);
@@ -309,6 +326,24 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       await _persistSeenNotifications();
     }
+  }
+
+  /// Locally hides all currently loaded notifications immediately and keeps them
+  /// hidden across refreshes and app restarts (server has no DELETE endpoint for
+  /// `/user/notifications`).
+  Future<void> clearNotifications() async {
+    await _ensureAlertStateLoaded();
+    for (final n in notifications) {
+      clearedNotificationIds.add(n.id);
+      seenNotificationIds.add(n.id);
+      _alertedNotificationIds.add(n.id);
+    }
+    notifications = [];
+    notifyListeners();
+    await Future.wait([
+      _persistClearedNotifications(),
+      _persistSeenNotifications(),
+    ]);
   }
 
   void markGroupChatRead(int groupId) {
@@ -484,8 +519,41 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<List<GroupMember>> fetchMembers(int groupId) =>
-      api.groupMembers(groupId, user!.countryId);
+  Future<List<GroupMember>> fetchMembers(int groupId, {bool isLooking = true}) {
+    final cid = (user?.countryId ?? 0) > 0 ? user!.countryId : 22;
+    return api.groupMembers(groupId, cid, isLooking: isLooking);
+  }
+
+  Future<Group> createGroup({
+    required String title,
+    required int categoryId,
+    required String notice,
+    required int goalTime,
+    required String password,
+    required int maxMemberCount,
+    required bool useApproval,
+    List<String> questions = const [],
+    String nicknameRule = '',
+  }) async {
+    final trimmedTitle = title.trim();
+    await api.validateGroupTitle(trimmedTitle);
+    final created = await api.createGroup(
+      title: trimmedTitle,
+      categoryId: categoryId,
+      notice: notice.trim(),
+      goalTime: goalTime,
+      password: password,
+      maxMemberCount: maxMemberCount,
+      useApproval: useApproval,
+      questions: questions
+          .map((q) => q.trim())
+          .where((q) => q.isNotEmpty)
+          .toList(),
+      nicknameRule: nicknameRule.trim(),
+    );
+    await loadGroups();
+    return created;
+  }
 
   Future<MemberDialogInfo?> fetchMemberDialog(int groupId, GroupMember member) {
     if (member.groupUserId <= 0) return Future.value(null);
@@ -1078,6 +1146,7 @@ class AppState extends ChangeNotifier {
     user = null;
     notifications = [];
     seenNotificationIds = {};
+    clearedNotificationIds = {};
     _alertedNotificationIds.clear();
     _notifiedUnreadByGroup = {};
     _loadedAlertStateUserId = null;

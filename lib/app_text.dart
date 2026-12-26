@@ -183,6 +183,33 @@
       'group_nickname_label': 'Group nickname',
       'pending_approval_badge': 'Pending approval',
       'submit_join_request': 'Send request',
+      'clear_notifications': 'Clear notifications',
+      'notifications_cleared': 'Notifications cleared',
+      'info_and_settings': 'Info & Settings',
+      'contact_section': 'Contact',
+      'contact_hint': 'Reach out for feedback or support:',
+      'contact_email_pending': 'Contact email not set yet',
+      'contact_email_copied': 'Email copied',
+      'copy': 'Copy',
+      'create_group': 'Create group',
+      'group_title_label': 'Group name',
+      'group_title_hint': 'Enter group name',
+      'group_title_empty': 'Please enter a group name.',
+      'group_title_taken': 'This group name is already taken or invalid.',
+      'group_notice_label': 'Description / Rules',
+      'group_notice_hint': 'Write group notice or study rules (optional)',
+      'group_goal_hours': 'Daily goal (hours)',
+      'hours_unit': 'hours',
+      'group_max_members': 'Max members',
+      'group_password_optional': 'Group password (optional)',
+      'group_requires_approval_toggle': 'Require approval to join',
+      'group_questions_label': 'Join questions',
+      'add_question': 'Add question',
+      'question_hint': 'Enter a question for applicants',
+      'could_not_create_group': 'Could not create group',
+      'server_error_chat': 'Server could not load this chat (chat may be disabled or unavailable).',
+      'join_error_407': 'Request rejected by server (407) — you may already have a pending request, duplicate group nickname, or reach/group limit.',
+      'network_error_timeout': 'Request timed out',
     },
     'tr': {
       'groups_load_failed': 'Bu bölüm yüklenemedi',
@@ -367,6 +394,33 @@
       'group_nickname_label': 'Grup rumuzu',
       'pending_approval_badge': 'Onay bekleniyor',
       'submit_join_request': 'İstek gönder',
+      'clear_notifications': 'Bildirimleri temizle',
+      'notifications_cleared': 'Bildirimler temizlendi',
+      'info_and_settings': 'Bilgi ve Ayarlar',
+      'contact_section': 'İletişim',
+      'contact_hint': 'Görüş, hata bildirimi veya destek için:',
+      'contact_email_pending': 'İletişim e-postası henüz belirlenmedi',
+      'contact_email_copied': 'E-posta kopyalandı',
+      'copy': 'Kopyala',
+      'create_group': 'Grup oluştur',
+      'group_title_label': 'Grup adı',
+      'group_title_hint': 'Grup adını gir',
+      'group_title_empty': 'Lütfen bir grup adı girin.',
+      'group_title_taken': 'Bu grup adı zaten kullanılıyor veya geçersiz.',
+      'group_notice_label': 'Açıklama / Kurallar',
+      'group_notice_hint': 'Grup duyurusu veya kurallarını yaz (isteğe bağlı)',
+      'group_goal_hours': 'Günlük hedef (saat)',
+      'hours_unit': 'saat',
+      'group_max_members': 'Maksimum üye',
+      'group_password_optional': 'Grup şifresi (isteğe bağlı)',
+      'group_requires_approval_toggle': 'Katılım için onay iste',
+      'group_questions_label': 'Katılım soruları',
+      'add_question': 'Soru ekle',
+      'question_hint': 'Başvuru yapanlara sorulacak soruyu yaz',
+      'could_not_create_group': 'Grup oluşturulamadı',
+      'server_error_chat': 'Sunucu bu sohbeti yükleyemedi (sohbet kapalı olabilir veya geçici sunucu hatası).',
+      'join_error_407': 'İstek sunucu tarafından reddedildi (Kod: 407). Bu grupta zaten bekleyen bir isteğin, aynı grup rumuzu veya bekleme/kapasite sınırı olabilir.',
+      'network_error_timeout': 'Sunucu isteği zaman aşımına uğradı',
     },
     'ku': {
       'groups_load_failed': 'Ev beş nehat barkirin',
@@ -551,9 +605,50 @@
       'group_nickname_label': 'Bernavkê komê',
       'pending_approval_badge': 'Li benda erêkirinê',
       'submit_join_request': 'Daxwazê bişîne',
+      'clear_notifications': 'Agahdariyan paqij bike',
+      'notifications_cleared': 'Agahdarî hatin paqijkirin',
+      'info_and_settings': 'Agahî û Mîheng',
+      'contact_section': 'Têkilî',
+      'contact_hint': 'Ji bo piştgirî û pêşniyaran:',
+      'contact_email_pending': 'E-nameya têkiliyê hîn nehatiye diyarkirin',
+      'contact_email_copied': 'E-name hat kopîkirin',
+      'copy': 'Kopî bike',
+      'create_group': 'Kom biafirîne',
+      'group_title_label': 'Navê komê',
+      'group_title_hint': 'Navê komê binivîse',
+      'group_title_empty': 'Ji kerema xwe navê komê binivîse.',
+      'group_title_taken': 'Ev navê komê berê hatiye girtin an nederbasdar e.',
+      'group_notice_label': 'Daxuyanî / Rêzik',
+      'group_notice_hint': 'Daxuyaniya komê binivîse (vebijarkî)',
+      'group_goal_hours': 'Armanca rojane (saet)',
+      'hours_unit': 'saet',
+      'group_max_members': 'Endamên herî zêde',
+      'group_password_optional': 'Şîfreya komê (vebijarkî)',
+      'group_requires_approval_toggle': 'Ji bo tevlîbûnê erêkirin bixwaze',
+      'group_questions_label': 'Pirsên tevlîbûnê',
+      'add_question': 'Pirsê lê zêde bike',
+      'question_hint': 'Pirsê ji bo serlêderan binivîse',
+      'could_not_create_group': 'Kom nehat afirandin',
+      'server_error_chat': 'Serverê ev sohbet bar nekir (dibe ku sohbet girtî be an çewtiyeke serverê be).',
+      'join_error_407': 'Daxwaz ji aliyê serverê ve hat redkirin (Kod: 407). Dibe ku daxwazeke li bendê an heman bernavk di vê komê de hebe.',
+      'network_error_timeout': 'Daxwaza serverê dema xwe derbas kir',
     },
   };
 
   static String text(String languageCode, String key) =>
       _values[languageCode]?[key] ?? _values['en']![key] ?? key;
+
+  static String formatError(String languageCode, Object error) {
+    final raw = error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+    if (raw == 'alert_server_error_msg') {
+      return '${text(languageCode, 'server_error_chat')} (alert_server_error_msg)';
+    }
+    if (raw == '407') {
+      return text(languageCode, 'join_error_407');
+    }
+    if (raw.startsWith('TimeoutException') || raw == 'request timed out') {
+      return text(languageCode, 'network_error_timeout');
+    }
+    return raw.isEmpty ? 'unknown_error' : raw;
+  }
 }

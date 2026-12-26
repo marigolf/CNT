@@ -145,7 +145,8 @@ class _GroupJoinDialogState extends State<_GroupJoinDialog> {
               msg.toLowerCase().contains('password'))) {
         readable = text('invalid_group_password');
       } else {
-        readable = '${text('could_not_join_group')}: $msg';
+        readable =
+            '${text('could_not_join_group')}: ${AppText.formatError(app.languageCode, e)}';
       }
       setState(() {
         _error = readable;
@@ -223,12 +224,12 @@ class _GroupJoinDialogState extends State<_GroupJoinDialog> {
                 ),
               ],
               if (_needsNickname) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Text(
                   '${text('nickname_rule_label')}: ${reqs.nicknameRule.trim()}',
                   style: TextStyle(color: Colors.grey[400], fontSize: 12.5),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _nicknameController,
                   enabled: !_submitting,

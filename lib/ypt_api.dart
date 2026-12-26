@@ -458,15 +458,23 @@ class YptApi {
   }
 
   /// GET /logs/group/members/v2 — 그룹 멤버(공부 현황). 응답 {s, ms:[...], gji:{ua,qs,nr}}.
-  Future<List<GroupMember>> groupMembers(int groupId, int countryId) async {
+  Future<List<GroupMember>> groupMembers(
+    int groupId,
+    int countryId, {
+    bool isLooking = true,
+  }) async {
+    final effectiveCountryId = countryId > 0 ? countryId : 22;
     final r = await _get(
-        '/logs/group/members/v2?groupID=$groupId&countryID=$countryId&isLooking=true&version=810046');
+        '/logs/group/members/v2?groupID=$groupId&countryID=$effectiveCountryId&isLooking=$isLooking&version=$appVersion');
     _ensureOk(r, 'logs/group/members/v2');
     final j = _decodeObject(r);
+    if (j['s'] == false) {
+      throw YptApiException(j['c']?.toString() ?? 'group_members_failed');
+    }
     final ms = j['ms'] is List ? j['ms'] as List : const [];
     return ms
-        .whereType<Map<String, dynamic>>()
-        .map(GroupMember.fromJson)
+        .whereType<Map>()
+        .map((e) => GroupMember.fromJson(e.cast<String, dynamic>()))
         .toList();
   }
 
@@ -642,6 +650,54 @@ class YptApi {
     return null;
   }
 
+  /// POST /group/make/title/validate — validate group name availability.
+  Future<void> validateGroupTitle(String title) async {
+    final r = await _post('/group/make/title/validate', {'title': title});
+    _ensureOk(r, 'group/make/title/validate');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'group_title_taken');
+    }
+  }
+
+  /// POST /group/make/v2 — create a new study group.
+  Future<Group> createGroup({
+    required String title,
+    required int categoryId,
+    required String notice,
+    required int goalTime,
+    required String password,
+    required int maxMemberCount,
+    required bool useApproval,
+    List<String> questions = const [],
+    String nicknameRule = '',
+  }) async {
+    final r = await _post('/group/make/v2', {
+      'title': title,
+      'categoryId': categoryId,
+      'notice': notice,
+      'goalTime': goalTime,
+      'password': password,
+      'maxMemberCount': maxMemberCount,
+      'inviteLink': 'link',
+      'new': true,
+      'isCam': false,
+      'profileId': 'account',
+      'questions': useApproval ? questions : const <String>[],
+      'nicknameRule': useApproval ? nicknameRule : '',
+      'useApproval': useApproval,
+    });
+    _ensureOk(r, 'group/make/v2');
+    final j = _decodeObject(r);
+    if (j['s'] != true) {
+      throw YptApiException(j['c']?.toString() ?? 'group_create_failed');
+    }
+    if (j['g'] is Map) {
+      return Group.fromJson((j['g'] as Map).cast<String, dynamic>());
+    }
+    throw const YptApiException('group_create_missing_group');
+  }
+
   /// POST /group/leave + POST /chat/group/leave — leave a group and its chat.
   Future<void> leaveGroup(int groupId) async {
     final r = await _post('/group/leave', {'id': groupId});
@@ -680,8 +736,11 @@ class YptApi {
   /// GET /chat/group/messages — group chat history.
   Future<List<GroupMessage>> groupMessages(int groupId) async {
     final cursor = DateTime.now().toUtc().subtract(const Duration(days: 30));
+    String two(int n) => n.toString().padLeft(2, '0');
+    final cursorIso =
+        '${cursor.year}-${two(cursor.month)}-${two(cursor.day)}T${two(cursor.hour)}:${two(cursor.minute)}:${two(cursor.second)}.000Z';
     final r = await _get(
-        '/chat/group/messages?group_id=$groupId&from_updated_at=${Uri.encodeQueryComponent(cursor.toIso8601String())}');
+        '/chat/group/messages?group_id=$groupId&from_updated_at=${Uri.encodeQueryComponent(cursorIso)}');
     _ensureOk(r, 'chat/group/messages');
     final j = _decodeObject(r);
     final data =

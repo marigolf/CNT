@@ -14,93 +14,6 @@ Future<void> showNotificationsAndBackgroundDialog(BuildContext context) async {
   );
 }
 
-Future<void> _confirmDeleteAccount(BuildContext context) async {
-  final app = context.read<AppState>();
-  final navigator = Navigator.of(context);
-  final deleted = await showDialog<bool>(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) => ChangeNotifierProvider<AppState>.value(
-      value: app,
-      child: const _DeleteAccountDialog(),
-    ),
-  );
-  if (deleted == true && navigator.mounted) {
-    navigator.pop();
-  }
-}
-
-class _DeleteAccountDialog extends StatefulWidget {
-  const _DeleteAccountDialog();
-
-  @override
-  State<_DeleteAccountDialog> createState() => _DeleteAccountDialogState();
-}
-
-class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
-  bool _busy = false;
-  String? _error;
-
-  Future<void> _delete() async {
-    final app = context.read<AppState>();
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await app.deleteAccount();
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error =
-            '${AppText.text(app.languageCode, 'delete_account_failed')}: $e';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final language = context.watch<AppState>().languageCode;
-    String text(String key) => AppText.text(language, key);
-    return AlertDialog(
-      title: Text(text('delete_account_confirm_title')),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(text('delete_account_confirm_body')),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(_error!,
-                style: const TextStyle(color: Colors.redAccent, fontSize: 12.5)),
-          ],
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-          child: Text(text('cancel')),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-          onPressed: _busy ? null : _delete,
-          child: _busy
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: Colors.white),
-                )
-              : Text(text('delete_account')),
-        ),
-      ],
-    );
-  }
-}
-
 class _NotificationsDialog extends StatelessWidget {
   const _NotificationsDialog();
 
@@ -133,6 +46,12 @@ class _NotificationsDialog extends StatelessWidget {
                 text('mark_all_read'),
                 style: const TextStyle(fontSize: 12),
               ),
+            ),
+          if (st.notifications.isNotEmpty)
+            IconButton(
+              tooltip: text('clear_notifications'),
+              onPressed: () => st.clearNotifications(),
+              icon: const Icon(Icons.delete_sweep_outlined, size: 20),
             ),
           IconButton(
             tooltip: text('refresh'),
@@ -273,7 +192,22 @@ class _NotificationsDialog extends StatelessWidget {
                   );
                 }),
 
-              const SizedBox(height: 10),
+              if (st.notifications.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.redAccent,
+                    ),
+                    onPressed: () => st.clearNotifications(),
+                    icon: const Icon(Icons.delete_outline, size: 17),
+                    label: Text(text('clear_notifications')),
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 8),
               // Technical note on incoming FCM nudges
               Container(
                 padding: const EdgeInsets.all(10),
@@ -296,66 +230,6 @@ class _NotificationsDialog extends StatelessWidget {
                   ],
                 ),
               ),
-
-              if (st.desktopShell.isSupported) ...[
-                const SizedBox(height: 16),
-                const Divider(height: 1),
-                const SizedBox(height: 12),
-                Text(
-                  text('desktop_background_settings'),
-                  style: const TextStyle(
-                      fontSize: 13.5, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 6),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text(text('run_in_background_tray'),
-                      style: const TextStyle(fontSize: 12.5)),
-                  value: st.backgroundTrayEnabled,
-                  onChanged: (v) => st.setBackgroundTrayEnabled(v),
-                ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text(text('launch_at_startup'),
-                      style: const TextStyle(fontSize: 12.5)),
-                  value: st.launchAtStartupEnabled,
-                  onChanged: (v) => st.setLaunchAtStartupEnabled(v),
-                ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text(text('desktop_notifications_toggle'),
-                      style: const TextStyle(fontSize: 12.5)),
-                  value: st.desktopNotificationsEnabled,
-                  onChanged: (v) => st.setDesktopNotificationsEnabled(v),
-                ),
-              ],
-
-              if (st.user != null) ...[
-                const SizedBox(height: 16),
-                const Divider(height: 1),
-                const SizedBox(height: 12),
-                Text(
-                  text('account_section'),
-                  style: const TextStyle(
-                      fontSize: 13.5, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.redAccent,
-                      side: const BorderSide(color: Colors.redAccent),
-                    ),
-                    icon: const Icon(Icons.delete_forever_outlined, size: 18),
-                    label: Text(text('delete_account')),
-                    onPressed: () => _confirmDeleteAccount(context),
-                  ),
-                ),
-              ],
             ],
           ),
         ),

@@ -83,16 +83,18 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       }
     } catch (error) {
       if (!mounted || seq != _fetchSeq) return;
+      final formatted = AppText.formatError(
+          context.read<AppState>().languageCode, error);
       setState(() {
         _initialLoading = false;
         _refreshing = false;
         if (_messages.isEmpty) {
-          _loadError = error.toString();
+          _loadError = formatted;
         }
       });
       if (_messages.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_t('could_not_load_chat')}: $error')),
+          SnackBar(content: Text('${_t('could_not_load_chat')}: $formatted')),
         );
       }
     }
@@ -112,8 +114,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       await _loadMessages(scrollToBottom: true);
     } catch (error) {
       if (mounted) {
+        final formatted = AppText.formatError(
+            context.read<AppState>().languageCode, error);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_t('could_not_send_message')}: $error')),
+          SnackBar(content: Text('${_t('could_not_send_message')}: $formatted')),
         );
       }
     } finally {

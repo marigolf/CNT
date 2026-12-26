@@ -9,9 +9,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ypt_client/app_state.dart';
 import 'package:ypt_client/desktop_shell.dart';
 import 'package:ypt_client/models.dart';
+import 'package:ypt_client/screens/create_group_screen.dart';
 import 'package:ypt_client/screens/group_chat_screen.dart';
 import 'package:ypt_client/screens/group_room_screen.dart';
 import 'package:ypt_client/screens/groups_view.dart';
+import 'package:ypt_client/screens/home_screen.dart';
 import 'package:ypt_client/screens/login_screen.dart';
 import 'package:ypt_client/screens/member_detail_screen.dart';
 import 'package:ypt_client/screens/signup_screen.dart';
@@ -1410,5 +1412,224 @@ void main() {
     expect(find.text('Onay bekleniyor'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     expect(find.text('Gruba katıldın'), findsNothing);
+  });
+
+  testWidgets('CreateGroupScreen validates title and creates approval/normal groups via POST /group/make/v2', (tester) async {
+    Map<String, dynamic>? validateBody;
+    Map<String, dynamic>? makeBody;
+    var created = false;
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      final body = request.body.isEmpty
+          ? null
+          : jsonDecode(request.body) as Map<String, dynamic>;
+      if (path == '/category/category-by-country') {
+        return utf8Json({'s': true, 'cs': []});
+      }
+      if (path == '/group/make/title/validate') {
+        validateBody = body;
+        return utf8Json({'s': true});
+      }
+      if (path == '/group/make/v2') {
+        makeBody = body;
+        created = true;
+        return utf8Json({
+          's': true,
+          'g': {
+            'id': 8154999,
+            't': body?['title'] ?? '',
+            'c': 'YKS',
+            'on': 'NABERSINIZ',
+            'sn': body?['notice'] ?? '',
+            'mc': body?['maxMemberCount'] ?? 50,
+            'jc': 1,
+            'im': true,
+          },
+        });
+      }
+      if (path == '/group/groups/v2') {
+        return utf8Json({
+          's': true,
+          'gs': created
+              ? [
+                  {
+                    'id': 8154999,
+                    't': 'YKS KAMP',
+                    'c': 'YKS',
+                    'on': 'NABERSINIZ',
+                    'sn': 'Kurallar',
+                    'mc': 50,
+                    'jc': 1,
+                  }
+                ]
+              : [],
+        });
+      }
+      if (path == '/group/list-new-2') return utf8Json({'s': true, 'gs': []});
+      if (path == '/group/groups/chat-badges') {
+        return utf8Json({'s': true, 'badges': []});
+      }
+      return utf8Json({}, 404);
+    });
+
+    final state = AppState(api: YptApi(client: client), enableBadgePolling: false);
+    state.api.jwt = _fakeJwt(19423765);
+    state.user = UserData.fromJson({..._reloadInfoJson(), 'n': 'NABERSINIZ', 'ci': 194, 'coid': 22});
+    await state.setLanguage('tr');
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: const MaterialApp(home: CreateGroupScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).at(0), 'YKS KAMP');
+    await tester.enterText(find.byType(TextField).at(1), 'Kurallar');
+    final toggle = find.byType(SwitchListTile);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Soru ekle'));
+    await tester.tap(find.text('Soru ekle'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Hedefin nedir?');
+
+    final createBtn = find.widgetWithText(FilledButton, 'Grup oluştur');
+    await tester.ensureVisible(createBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(createBtn);
+    await tester.pumpAndSettle();
+
+    expect(validateBody, {'title': 'YKS KAMP'});
+    expect(makeBody, {
+      'title': 'YKS KAMP',
+      'categoryId': 194,
+      'notice': 'Kurallar',
+      'goalTime': 5,
+      'password': '',
+      'maxMemberCount': 50,
+      'inviteLink': 'link',
+      'new': true,
+      'isCam': false,
+      'profileId': 'account',
+      'questions': ['Hedefin nedir?'],
+      'nicknameRule': '',
+      'useApproval': true,
+    });
+    expect(state.joinedGroups.any((g) => g.id == 8154999), isTrue);
+  });
+
+  testWidgets('clearNotifications hides cleared alerts across refreshes while HomeScreen exposes (i) settings dialog', (tester) async {
+    var serverNotifications = <Map<String, dynamic>>[
+      {'id': 'n1', 'tt': 'Grup', 'm': 'GROUP_JOIN_APPROVED', 'ca': '2026-12-26'},
+    ];
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      if (path == '/user/notifications') {
+        return utf8Json({'s': true, 'ns': serverNotifications});
+      }
+      if (path == '/group/groups/chat-badges') {
+        return utf8Json({'s': true, 'badges': []});
+      }
+      return utf8Json({}, 404);
+    });
+    final shell = _RecordingDesktopShell();
+    final state = AppState(
+      api: YptApi(client: client),
+      desktopShell: shell,
+      enableBadgePolling: false,
+    );
+    state.api.jwt = _fakeJwt(19423765);
+    state.user = UserData.fromJson({..._reloadInfoJson(), 'n': 'NABERSINIZ'});
+    await state.setLanguage('tr');
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: const MaterialApp(home: HomeScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open notifications dialog and verify background settings moved out, clear button works.
+    await tester.tap(find.byTooltip('Bildirimler'));
+    await tester.pumpAndSettle();
+    expect(find.text('GROUP_JOIN_APPROVED'), findsOneWidget);
+    expect(find.text('Arka Plan ve Bildirim Ayarları'), findsNothing);
+
+    await tester.tap(find.text('Bildirimleri temizle'));
+    await tester.pumpAndSettle();
+    expect(state.notifications, isEmpty);
+    expect(find.text('Henüz bildirim yok'), findsOneWidget);
+
+    // Refreshing does NOT bring back cleared ID 'n1'.
+    await state.refreshNotifications(allowDesktopAlert: false);
+    expect(state.notifications, isEmpty);
+
+    // A genuinely new notification ID 'n2' still arrives.
+    serverNotifications.add({'id': 'n2', 'tt': 'Yeni', 'm': 'Yeni bildirim', 'ca': '2026-12-26'});
+    await state.refreshNotifications(allowDesktopAlert: false);
+    expect(state.notifications.map((e) => e.id).toList(), ['n2']);
+
+    // Close notifications dialog and open (i) Info & Settings dialog.
+    await tester.tap(find.widgetWithText(TextButton, 'Tamam'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Bilgi ve Ayarlar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bilgi ve Ayarlar'), findsOneWidget);
+    expect(find.text('İletişim'), findsOneWidget);
+    expect(find.text('forcnt.clone414@slmail.me'), findsOneWidget);
+    expect(find.byTooltip('Kopyala'), findsOneWidget);
+    expect(find.text('Dil'), findsOneWidget);
+    expect(find.text('Arka Plan ve Bildirim Ayarları'), findsOneWidget);
+    expect(find.text('Hesabı sil'), findsOneWidget);
+  });
+
+  testWidgets('GroupRoomScreen shows error details on member load failure and GroupChatScreen formats alert_server_error_msg', (tester) async {
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      if (path == '/logs/group/members/v2') {
+        return utf8Json({'s': false, 'c': '403'});
+      }
+      if (path == '/chat/group/messages') {
+        return utf8Json({'s': false, 'c': 'alert_server_error_msg'});
+      }
+      return utf8Json({}, 404);
+    });
+    final state = AppState(api: YptApi(client: client), enableBadgePolling: false);
+    state.api.jwt = _fakeJwt(19423765);
+    state.user = UserData.fromJson({..._reloadInfoJson(), 'coid': 22});
+    await state.setLanguage('tr');
+
+    final group = Group(
+      id: 777,
+      title: 'Test Grup',
+      category: 'YKS',
+      owner: 'Owner',
+      slogan: '',
+      memberCount: 10,
+    );
+    state.joinedGroups = [group];
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: MaterialApp(home: GroupRoomScreen(group: group, joined: true)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Üyeler yüklenemedi: 403'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: MaterialApp(home: GroupChatScreen(group: group)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Sunucu bu sohbeti yükleyemedi'), findsOneWidget);
   });
 }

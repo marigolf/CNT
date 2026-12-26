@@ -28,7 +28,10 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
   @override
   void initState() {
     super.initState();
-    _future = context.read<AppState>().fetchMembers(widget.group.id);
+    final st = context.read<AppState>();
+    final isJoined =
+        widget.joined || st.joinedGroups.any((g) => g.id == widget.group.id);
+    _future = st.fetchMembers(widget.group.id, isLooking: !isJoined);
     _liveTicker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -41,8 +44,11 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
   }
 
   void _reload() {
+    final st = context.read<AppState>();
+    final isJoined =
+        widget.joined || st.joinedGroups.any((g) => g.id == widget.group.id);
     setState(() {
-      _future = context.read<AppState>().fetchMembers(widget.group.id);
+      _future = st.fetchMembers(widget.group.id, isLooking: !isJoined);
     });
   }
 
@@ -61,7 +67,7 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-              '${AppText.text(app.languageCode, 'could_not_join_group')}: $error'),
+              '${AppText.text(app.languageCode, 'could_not_join_group')}: ${AppText.formatError(app.languageCode, error)}'),
         ),
       );
     } finally {
@@ -286,8 +292,10 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(text('could_not_load_members'),
-                              style: TextStyle(color: Colors.redAccent)),
+                          Text(
+                              '${text('could_not_load_members')}: ${AppText.formatError(language, snap.error!)}',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.redAccent)),
                           const SizedBox(height: 12),
                           OutlinedButton.icon(
                             onPressed: _reload,

@@ -5,6 +5,7 @@ import '../app_state.dart';
 import '../app_text.dart';
 import '../models.dart';
 import '../main.dart' show kBrand, kCard;
+import 'create_group_screen.dart';
 import 'group_password_dialog.dart';
 import 'group_room_screen.dart';
 
@@ -83,33 +84,60 @@ class _GroupsViewState extends State<GroupsView> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          TextField(
-            controller: _searchController,
-            textInputAction: TextInputAction.search,
-            onChanged: _onSearchChanged,
-            onSubmitted: _submitSearch,
-            decoration: InputDecoration(
-              hintText: text('search_groups'),
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: _query.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: text('clear_search'),
-                      onPressed: () {
-                        _searchDebounce?.cancel();
-                        _searchController.clear();
-                        setState(() => _query = '');
-                        context.read<AppState>().clearGroupSearch();
-                      },
-                      icon: const Icon(Icons.close),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchController,
+                  textInputAction: TextInputAction.search,
+                  onChanged: _onSearchChanged,
+                  onSubmitted: _submitSearch,
+                  decoration: InputDecoration(
+                    hintText: text('search_groups'),
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: text('clear_search'),
+                            onPressed: () {
+                              _searchDebounce?.cancel();
+                              _searchController.clear();
+                              setState(() => _query = '');
+                              context.read<AppState>().clearGroupSearch();
+                            },
+                            icon: const Icon(Icons.close),
+                          ),
+                    filled: true,
+                    fillColor: kCard,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
                     ),
-              filled: true,
-              fillColor: kCard,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(width: 10),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: kBrand,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const CreateGroupScreen(),
+                  ),
+                ),
+                icon: const Icon(Icons.add, color: Colors.white, size: 18),
+                label: Text(
+                  text('create_group'),
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 18),
           if (st.groupSectionErrors.containsKey('my_groups')) ...[
@@ -277,7 +305,7 @@ class _GroupCardState extends State<_GroupCard> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
             content: Text(
-                '${AppText.text(app.languageCode, 'could_not_join_group')}: $error')),
+                '${AppText.text(app.languageCode, 'could_not_join_group')}: ${AppText.formatError(app.languageCode, error)}')),
       );
     } finally {
       if (mounted) setState(() => _joining = false);

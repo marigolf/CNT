@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../app_text.dart';
-import 'language_settings.dart';
+import 'info_settings_dialog.dart';
 import 'notifications_sheet.dart';
 import 'timer_view.dart';
 import 'stats_view.dart';
@@ -60,7 +60,11 @@ class _HomeScreenState extends State<HomeScreen> {
               showDot: st.unreadNotificationCount > 0,
             ),
           ),
-          const LanguageSettingsButton(),
+          IconButton(
+            tooltip: text('info_and_settings'),
+            onPressed: () => showInfoAndSettingsDialog(context),
+            icon: const Icon(Icons.info_outline),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 6),
             child: Center(child: _CategoryPill(user.category)),

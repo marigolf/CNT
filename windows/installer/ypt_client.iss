@@ -5,7 +5,6 @@
 #define MyAppName "CNT"
 #define MyAppVersion "0.5.1"
 #define MyAppPublisher "CNT"
-#define MyAppURL "https://github.com/marigolf/Ypt"
 #define MyAppExeName "ypt_client.exe"
 
 #ifndef ReleaseDir
@@ -22,9 +21,6 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-AppPublisherURL={#MyAppURL}
-AppSupportURL={#MyAppURL}
-AppUpdatesURL={#MyAppURL}
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DefaultDirName={autopf}\{#MyAppName}
