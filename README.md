@@ -4,6 +4,8 @@
 
 **CNT** is an unofficial Flutter desktop client for **Yeolpumta (YPT)**.
 
+> **Privacy Note:** The application normally displays user and group-owner names on screen; in the screenshots below, all names have been censored seamlessly to protect personal privacy and confidentiality.
+
 ---
 
 ## Screenshots

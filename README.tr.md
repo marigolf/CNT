@@ -4,6 +4,8 @@
 
 **CNT**, **Yeolpumta (YPT)** için geliştirilmiş resmi olmayan (üçüncü parti) bir Flutter masaüstü istemcisidir.
 
+> **Gizlilik Notu:** Uygulama normalde ekranlarda kullanıcı ve grup kurucusu isimlerini gösterir; aşağıdaki ekran görüntülerinde kişisel mahremiyeti ve gizliliği korumak amacıyla tüm isimler arka planla uyumlu şekilde sansürlenmiştir.
+
 ---
 
 ## Ekran Görüntüleri

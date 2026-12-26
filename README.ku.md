@@ -4,6 +4,8 @@
 
 **CNT** klîenteke nefermî ya aliyê sêyemîn a Flutterê ye ji bo **Yeolpumta (YPT)**.
 
+> **Nîşeya Nepenîtiyê:** Sepan bi awayekî asayî navên bikarhêner û damezrînerên koman li ser dîmenderê nîşan dide; di dîmenên jêrîn de, ji bo parastina nepenîtî û mahremiyeta kesane hemû nav hatine sansûrkirin.
+
 ---
 
 ## Dîmenên Dîmenderê
